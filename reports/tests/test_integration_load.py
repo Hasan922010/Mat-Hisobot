@@ -522,3 +522,28 @@ def test_password_reset_flow(client, django_user_model, mailoutbox):
     )
     assert not bad_form.is_valid()
     assert "email" in bad_form.errors
+
+
+def test_whitenoise_serves_static_in_production_without_collectstatic(settings, tmp_path):
+    """DEBUG=False va staticfiles/ yo'q bo'lsa ham (masalan Replit) CSS/JS/ikonka 200 qaytarishi kerak."""
+    from django.core.handlers.wsgi import WSGIHandler
+    from django.test import RequestFactory
+    from whitenoise.middleware import WhiteNoiseMiddleware
+
+    settings.DEBUG = False
+    settings.STATIC_ROOT = tmp_path / "missing_staticfiles"
+    settings.WHITENOISE_USE_FINDERS = True
+
+    mw = WhiteNoiseMiddleware(WSGIHandler())
+    rf = RequestFactory()
+
+    for path, expected_snippet in (
+        ("/static/reports/vendor/tailwindcss.js", b"tailwind"),
+        ("/static/reports/vendor/htmx.min.js", b"htmx"),
+        ("/static/reports/vendor/alpine.min.js", b"Alpine"),
+        ("/static/reports/img/favicon.svg", b"<svg"),
+    ):
+        resp = mw(rf.get(path))
+        assert resp.status_code == 200
+        body = b"".join(resp.streaming_content) if getattr(resp, "streaming", False) else resp.content
+        assert expected_snippet.lower() in body.lower()
