@@ -549,9 +549,9 @@ def _read_chunks_into_acc(
             df["_chiqim_summa_total"] = 0.0
             df["_chiqim_qty_for_price"] = 0.0
 
-        # Lotin -> Kirill (unikal nomlar bo'yicha keshlangan konvertatsiya — 1M qatorda juda tez)
+        # Lotin -> Kirill + probel tozalash (unikal nomlar bo'yicha keshlangan — 1M qatorda juda tez)
         unique_raw_names = df["tovar_nomi_raw"].unique()
-        cyr_map = {name: latin_to_cyrillic(name) for name in unique_raw_names}
+        cyr_map = {name: " ".join(latin_to_cyrillic(name).split()) for name in unique_raw_names}
         df["tovar_nomi_kirill"] = df["tovar_nomi_raw"].map(cyr_map)
 
         # Markirovka kodlarini yig'ish (agar ustunlar mavjud bo'lsa)
@@ -573,7 +573,7 @@ def _read_chunks_into_acc(
             chiqim_vals = _get_series(raw_df, chiqim_col, df.index).tolist() if chiqim_col else None
 
             for i, (tid, tname) in enumerate(zip(tids, tnames)):
-                key = tid if tid else tname
+                key = tid if tid else tname.lower()
                 rec = marking_acc.setdefault(
                     key,
                     {
@@ -591,10 +591,10 @@ def _read_chunks_into_acc(
                 if chiqim_vals is not None and chiqim_vals[i]:
                     rec["chiqim"].extend(parse_marking_codes(chiqim_vals[i]))
 
-        # Chunk ichida birlamchi guruhlash (vaznli o'rtacha narx uchun summa va miqdorni jamlaymiz)
-        df["group_key"] = np.where(df["tovar_id"] != "", df["tovar_id"], df["tovar_nomi_kirill"])
+        # Chunk ichida birlamchi guruhlash: Tovar nomi (katta-kichik harf farqisiz) bo'yicha
+        df["group_key"] = df["tovar_nomi_kirill"].str.lower()
         grouped = df.groupby("group_key", as_index=False).agg(
-            tovar_id=("tovar_id", "first"),
+            tovar_id=("tovar_id", "max"),
             tovar_nomi_kirill=("tovar_nomi_kirill", "first"),
             birligi=("birligi", "first"),
             bosh_qoldiq_soni=("bosh_qoldiq_soni", "sum"),
@@ -611,6 +611,102 @@ def _read_chunks_into_acc(
             progress_callback(min(55, progress_base + chunk_idx * 5))
 
     return has_marking_cols
+
+
+def _item_val(obj, key: str, default=0):
+    return getattr(obj, key, default) if hasattr(obj, key) else obj.get(key, default)
+
+
+def aggregate_by_mxik(items) -> list[dict]:
+    """
+    Tovar nomi kesimidagi MaterialLineItem qatorlarini MXIK bo'yicha jamlaydi
+    (MXIK bo'sh bo'lgan tovarlar o'z nomi bo'yicha qoladi).
+    MXIK_Jamlama, Kirimsiz_Sotuv_Tahlili, Web Kirimsiz Sotuvlar va AI KPI uchun yagona manba.
+    """
+    q2 = Decimal("0.01")
+    q3 = Decimal("0.001")
+    groups: dict[str, dict] = {}
+
+    for item in items:
+        tid = str(_item_val(item, "tovar_id", "") or "").strip()
+        name = str(_item_val(item, "tovar_nomi_kirill", "") or "")
+        birlik = str(_item_val(item, "birligi", "dona") or "dona")
+        key = tid if tid else name.lower()
+
+        bosh_q = Decimal(str(_item_val(item, "bosh_qoldiq_soni", 0)))
+        kirim_q = Decimal(str(_item_val(item, "kirim_soni", 0)))
+        chiqim_q = Decimal(str(_item_val(item, "chiqim_soni", 0)))
+        narx = Decimal(str(_item_val(item, "ortacha_narx", 0)))
+        bosh_s = Decimal(str(_item_val(item, "bosh_qoldiq_summa", bosh_q * narx)))
+        kirim_s = Decimal(str(_item_val(item, "kirim_summa", kirim_q * narx)))
+        chiqim_s = Decimal(str(_item_val(item, "chiqim_summa", chiqim_q * narx)))
+
+        grp = groups.get(key)
+        if grp is None:
+            grp = {
+                "tovar_id": tid,
+                "tovar_nomi_kirill": name,
+                "birligi": birlik,
+                "types_count": 0,
+                "bosh_qoldiq_soni": Decimal("0.000"),
+                "bosh_qoldiq_summa": Decimal("0.00"),
+                "kirim_soni": Decimal("0.000"),
+                "kirim_summa": Decimal("0.00"),
+                "chiqim_soni": Decimal("0.000"),
+                "chiqim_summa": Decimal("0.00"),
+            }
+            groups[key] = grp
+
+        grp["types_count"] += 1
+        grp["bosh_qoldiq_soni"] += bosh_q
+        grp["bosh_qoldiq_summa"] += bosh_s
+        grp["kirim_soni"] += kirim_q
+        grp["kirim_summa"] += kirim_s
+        grp["chiqim_soni"] += chiqim_q
+        grp["chiqim_summa"] += chiqim_s
+
+    results: list[dict] = []
+    for grp in groups.values():
+        bosh_q = grp["bosh_qoldiq_soni"].quantize(q3, rounding=ROUND_HALF_UP)
+        kirim_q = grp["kirim_soni"].quantize(q3, rounding=ROUND_HALF_UP)
+        chiqim_q = grp["chiqim_soni"].quantize(q3, rounding=ROUND_HALF_UP)
+
+        # BHMS 4 / IAS 2: Kirim tannarxi ustuvor, so'ngra bosh qoldiq, eng oxirida chiqim narxi
+        if kirim_q > 0 and grp["kirim_summa"] > 0:
+            avg_price = (grp["kirim_summa"] / kirim_q).quantize(q2, rounding=ROUND_HALF_UP)
+        elif bosh_q > 0 and grp["bosh_qoldiq_summa"] > 0:
+            avg_price = (grp["bosh_qoldiq_summa"] / bosh_q).quantize(q2, rounding=ROUND_HALF_UP)
+        elif chiqim_q > 0 and grp["chiqim_summa"] > 0:
+            avg_price = (grp["chiqim_summa"] / chiqim_q).quantize(q2, rounding=ROUND_HALF_UP)
+        else:
+            avg_price = Decimal("0.00")
+
+        mavjud = (bosh_q + kirim_q).quantize(q3, rounding=ROUND_HALF_UP)
+        qoldiq_q = max(mavjud - chiqim_q, Decimal("0.000")).quantize(q3, rounding=ROUND_HALF_UP)
+        ortiqcha_q = max(chiqim_q - mavjud, Decimal("0.000")).quantize(q3, rounding=ROUND_HALF_UP)
+
+        results.append(
+            {
+                "tovar_id": grp["tovar_id"],
+                "tovar_nomi_kirill": grp["tovar_nomi_kirill"],
+                "birligi": grp["birligi"],
+                "types_count": grp["types_count"],
+                "ortacha_narx": avg_price,
+                "bosh_qoldiq_soni": bosh_q,
+                "bosh_qoldiq_summa": (bosh_q * avg_price).quantize(q2, rounding=ROUND_HALF_UP),
+                "kirim_soni": kirim_q,
+                "kirim_summa": (kirim_q * avg_price).quantize(q2, rounding=ROUND_HALF_UP),
+                "chiqim_soni": chiqim_q,
+                "chiqim_summa": (chiqim_q * avg_price).quantize(q2, rounding=ROUND_HALF_UP),
+                "mavjud_soni": mavjud,
+                "farq_qoldiq_soni": qoldiq_q,
+                "farq_qoldiq_summa": (qoldiq_q * avg_price).quantize(q2, rounding=ROUND_HALF_UP),
+                "farq_ortiqcha_soni": ortiqcha_q,
+                "farq_ortiqcha_summa": (ortiqcha_q * avg_price).quantize(q2, rounding=ROUND_HALF_UP),
+            }
+        )
+
+    return results
 
 
 def _finalize_svod_and_marking(
@@ -630,44 +726,55 @@ def _finalize_svod_and_marking(
 
     combined = pd.concat(agg_chunks, ignore_index=True)
 
-    # RapidFuzz deduplikatsiya (tovar_id bo'sh bo'lgan nomlar uchun)
+    # Bir xil aniq nomga ega qatorlarda bo'sh bo'lmagan MXIK ni tarqatamiz
+    combined["tovar_id"] = combined.groupby("group_key")["tovar_id"].transform("max")
+
+    # RapidFuzz deduplikatsiya: har bir MXIK (yoki bo'sh MXIK) guruhi ichida >= 92% o'xshash nomlarni birlashtirish
     fuzzy_merged_count = 0
     combined["is_fuzzy_merged"] = False
-    no_id_mask = combined["tovar_id"] == ""
-    if no_id_mask.any():
-        unique_no_id = combined.loc[no_id_mask, "tovar_nomi_kirill"].unique().tolist()
-        if len(unique_no_id) <= 10_000:
-            name_map, fuzzy_merged_count = deduplicate_names(unique_no_id, threshold=92)
-            mapped_names = combined.loc[no_id_mask, "tovar_nomi_kirill"].map(name_map)
-            combined.loc[no_id_mask, "is_fuzzy_merged"] = (
-                mapped_names != combined.loc[no_id_mask, "tovar_nomi_kirill"]
+    no_id_name_map: dict[str, str] = {}
+
+    for tid_val, idxs in combined.groupby("tovar_id").groups.items():
+        unique_names = combined.loc[idxs, "tovar_nomi_kirill"].unique().tolist()
+        if 2 <= len(unique_names) <= 10_000:
+            name_map, merged_in_bucket = deduplicate_names(unique_names, threshold=92)
+            if merged_in_bucket:
+                fuzzy_merged_count += merged_in_bucket
+                mapped_names = combined.loc[idxs, "tovar_nomi_kirill"].map(name_map)
+                combined.loc[idxs, "is_fuzzy_merged"] = mapped_names != combined.loc[idxs, "tovar_nomi_kirill"]
+                combined.loc[idxs, "tovar_nomi_kirill"] = mapped_names
+                combined.loc[idxs, "group_key"] = mapped_names.str.lower()
+                if tid_val == "":
+                    no_id_name_map = {k.lower(): v for k, v in name_map.items()}
+
+    # Fuzzy birlashtirilgan (MXIK'siz) tovarlarning markirovka kodlarini ham kanonik kalitga yig'amiz
+    if has_marking_cols and marking_acc and no_id_name_map:
+        merged_marking: dict[str, dict] = {}
+        for old_key, m_data in marking_acc.items():
+            if not m_data["tovar_id"]:
+                canon_display = no_id_name_map.get(old_key, m_data["tovar_nomi_kirill"])
+                new_key = canon_display.lower()
+            else:
+                canon_display = m_data["tovar_nomi_kirill"]
+                new_key = old_key
+            target = merged_marking.setdefault(
+                new_key,
+                {
+                    "tovar_id": m_data["tovar_id"],
+                    "tovar_nomi_kirill": canon_display,
+                    "bosh": [],
+                    "kirim": [],
+                    "chiqim": [],
+                },
             )
-            combined.loc[no_id_mask, "tovar_nomi_kirill"] = mapped_names
-            combined.loc[no_id_mask, "group_key"] = mapped_names
+            target["bosh"].extend(m_data["bosh"])
+            target["kirim"].extend(m_data["kirim"])
+            target["chiqim"].extend(m_data["chiqim"])
+        marking_acc = merged_marking
 
-            # Fuzzy birlashtirilgan tovarlarning markirovka kodlarini ham kanonik kalitga yig'amiz
-            if has_marking_cols and marking_acc:
-                merged_marking: dict[str, dict] = {}
-                for old_key, m_data in marking_acc.items():
-                    new_key = name_map.get(old_key, old_key) if not m_data["tovar_id"] else old_key
-                    target = merged_marking.setdefault(
-                        new_key,
-                        {
-                            "tovar_id": m_data["tovar_id"],
-                            "tovar_nomi_kirill": new_key if not m_data["tovar_id"] else m_data["tovar_nomi_kirill"],
-                            "bosh": [],
-                            "kirim": [],
-                            "chiqim": [],
-                        },
-                    )
-                    target["bosh"].extend(m_data["bosh"])
-                    target["kirim"].extend(m_data["kirim"])
-                    target["chiqim"].extend(m_data["chiqim"])
-                marking_acc = merged_marking
-
-    # Yakuniy Svod guruhlash (BHMS 4: Kirim tannarxi ustuvor, Chiqim narxi faqat kirim bo'lmaganda)
+    # Yakuniy Svod guruhlash: Tovar nomi bo'yicha (BHMS 4: Kirim tannarxi ustuvor)
     final_df = combined.groupby("group_key", as_index=False).agg(
-        tovar_id=("tovar_id", "first"),
+        tovar_id=("tovar_id", "max"),
         tovar_nomi_kirill=("tovar_nomi_kirill", "first"),
         birligi=("birligi", "first"),
         bosh_qoldiq_soni=("bosh_qoldiq_soni", "sum"),
@@ -713,7 +820,6 @@ def _finalize_svod_and_marking(
     final_df["farq_ortiqcha_summa"] = farq_ortiqcha_soni * narx
 
     items: list[dict] = []
-    total_shortage_amount = Decimal("0.00")
     q2 = Decimal("0.01")
     q3 = Decimal("0.001")
 
@@ -725,7 +831,6 @@ def _finalize_svod_and_marking(
         d_qoldiq = Decimal(f"{row.farq_qoldiq_soni:.6f}").quantize(q3, rounding=ROUND_HALF_UP)
         d_ortiqcha = Decimal(f"{row.farq_ortiqcha_soni:.6f}").quantize(q3, rounding=ROUND_HALF_UP)
         ortiqcha_summa = (d_ortiqcha * d_narx).quantize(q2, rounding=ROUND_HALF_UP)
-        total_shortage_amount += ortiqcha_summa
         items.append(
             {
                 "tovar_id": str(row.tovar_id)[:100],
@@ -746,10 +851,20 @@ def _finalize_svod_and_marking(
             }
         )
 
+    # Kirimsiz sotuvlar jami summasi MXIK kesimida (Kirimsiz_Sotuv_Tahlili va Web bilan 100% mos)
+    mxik_summary = aggregate_by_mxik(items)
+    total_shortage_amount = sum((g["farq_ortiqcha_summa"] for g in mxik_summary), Decimal("0.00"))
+
     marking_records: list[dict] = []
     marking_discrepancy_count = 0
     if has_marking_cols:
-        item_lookup = {(it["tovar_id"] if it["tovar_id"] else it["tovar_nomi_kirill"]): it for it in items}
+        qty_by_marking_key: dict[str, list[Decimal]] = {}
+        for it in items:
+            mk = it["tovar_id"] if it["tovar_id"] else it["tovar_nomi_kirill"].lower()
+            acc = qty_by_marking_key.setdefault(mk, [Decimal("0.000"), Decimal("0.000")])
+            acc[0] += it["kirim_soni"]
+            acc[1] += it["chiqim_soni"]
+
         for key, m_data in marking_acc.items():
             bosh_codes = parse_marking_codes(m_data["bosh"])
             kirim_codes = parse_marking_codes(m_data["kirim"])
@@ -757,9 +872,7 @@ def _finalize_svod_and_marking(
             # Markirovkalanmaydigan oddiy tovarlarni (kirimda ham, chiqimda ham 0 kod) soxta kamchilikka chiqarmaymiz
             if not bosh_codes and not kirim_codes and not chiqim_codes:
                 continue
-            matched_item = item_lookup.get(key)
-            kirim_qty = matched_item["kirim_soni"] if matched_item else Decimal("0.000")
-            chiqim_qty = matched_item["chiqim_soni"] if matched_item else Decimal("0.000")
+            kirim_qty, chiqim_qty = qty_by_marking_key.get(key, [Decimal("0.000"), Decimal("0.000")])
             record = audit_marking_record(
                 tovar_id=str(m_data["tovar_id"])[:100],
                 tovar_nomi_kirill=str(m_data["tovar_nomi_kirill"])[:500],

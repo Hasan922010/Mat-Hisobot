@@ -17,7 +17,7 @@ from django.views.decorators.http import require_POST
 from django_q.tasks import async_task
 
 from .models import Company, ReportBatch
-from .services.audit_engine import check_files_compatibility, map_headers, read_file_preview
+from .services.audit_engine import aggregate_by_mxik, check_files_compatibility, map_headers, read_file_preview
 from .services.excel_builder import build_report_workbook
 from .validators import validate_uploaded_file
 
@@ -274,13 +274,22 @@ def batch_detail(request, pk: int):
     search_q = request.GET.get("q", "").strip()
     tab = request.GET.get("tab", "svod")
 
-    items_qs = batch.items.all().order_by("id")
+    all_items_qs = batch.items.all().order_by("id")
+    items_qs = all_items_qs
     if search_q:
         items_qs = items_qs.filter(
             Q(tovar_nomi_kirill__icontains=search_q) | Q(tovar_id__icontains=search_q)
         )
 
-    shortage_qs = items_qs.filter(farq_ortiqcha_soni__gt=0)
+    # Kirimsiz sotuvlar MXIK kesimida (Excel Kirimsiz_Sotuv_Tahlili va KPI bilan 100% mos)
+    shortage_list = [g for g in aggregate_by_mxik(all_items_qs) if g["farq_ortiqcha_soni"] > 0]
+    if search_q:
+        sq = search_q.lower()
+        shortage_list = [
+            g for g in shortage_list
+            if sq in g["tovar_nomi_kirill"].lower() or sq in g["tovar_id"].lower()
+        ]
+
     marking_qs = batch.marking_records.all().order_by("id")
     discrepancy_qs = marking_qs.filter(has_discrepancy=True)
 
@@ -293,7 +302,7 @@ def batch_detail(request, pk: int):
         )
 
     items_page = Paginator(items_qs, 50).get_page(request.GET.get("page"))
-    shortage_page = Paginator(shortage_qs, 50).get_page(request.GET.get("s_page"))
+    shortage_page = Paginator(shortage_list, 50).get_page(request.GET.get("s_page"))
     marking_page = Paginator(marking_qs, 50).get_page(request.GET.get("m_page"))
     discrepancy_page = Paginator(discrepancy_qs, 50).get_page(request.GET.get("d_page"))
     total_ending_asset = batch.items.aggregate(s=Sum("farq_qoldiq_summa"))["s"] or Decimal("0.00")
@@ -310,7 +319,7 @@ def batch_detail(request, pk: int):
             "marking_page": marking_page,
             "discrepancy_page": discrepancy_page,
             "items_count": items_qs.count(),
-            "shortage_count": shortage_qs.count(),
+            "shortage_count": len(shortage_list),
             "marking_count": marking_qs.count(),
             "discrepancy_count": discrepancy_qs.count(),
             "total_ending_asset": total_ending_asset,

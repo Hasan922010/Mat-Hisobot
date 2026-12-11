@@ -44,7 +44,7 @@ export default async function audit(req: Request) {
     await db.delete(rows).where(eq(rows.batchId, id));
     for (const [group, records] of [
       ['items', result.items],
-      ['shortages', result.items.filter((item) => Number(item.farq_ortiqcha_soni) > 0)],
+      ['shortages', result.shortages ?? result.items.filter((item) => Number(item.farq_ortiqcha_soni) > 0)],
       ['marking', result.marking],
       ['discrepancies', result.marking.filter((item) => item.has_discrepancy)],
     ]) {

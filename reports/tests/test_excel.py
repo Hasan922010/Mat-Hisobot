@@ -123,3 +123,51 @@ def test_excel_formula_injection_is_neutralized():
     assert wb["Markirovka_Kamchiliklari"]["A2"].value == "'=1+1"
     assert wb["Markirovka_Kamchiliklari"]["B2"].value == "'+SUM(A1:A2)"
     assert wb["Markirovka_Kamchiliklari"]["J2"].value == "'@cmd"
+
+
+def test_excel_moddiy_by_name_and_mxik_jamlama_and_kirimsiz_by_mxik():
+    items = [
+        {
+            "tovar_id": "03926001204000000",
+            "tovar_nomi_kirill": "Бачок расширительный Дамас",
+            "birligi": "dona",
+            "bosh_qoldiq_soni": Decimal("0"),
+            "kirim_soni": Decimal("10"),
+            "chiqim_soni": Decimal("0"),
+            "ortacha_narx": Decimal("20000.00"),
+        },
+        {
+            "tovar_id": "03926001204000000",
+            "tovar_nomi_kirill": "Ручка двери Дамас",
+            "birligi": "dona",
+            "bosh_qoldiq_soni": Decimal("0"),
+            "kirim_soni": Decimal("0"),
+            "chiqim_soni": Decimal("15"),
+            "ortacha_narx": Decimal("10000.00"),
+        },
+    ]
+    stream = build_report_workbook("Avto MCHJ", "123456789", 2026, items, [])
+    wb = openpyxl.load_workbook(stream, data_only=False)
+
+    # 1-varaq: Moddiy_Hisobot — Tovar nomi bo'yicha 2 ta alohida qator
+    ws_mh = wb["Moddiy_Hisobot"]
+    assert ws_mh["A6"].value == "Бачок расширительный Дамас"
+    assert ws_mh["E6"].value == 10.0
+    assert ws_mh["A7"].value == "Ручка двери Дамас"
+    assert ws_mh["G7"].value == 15.0
+    assert ws_mh["A8"].value == "JAMI"
+
+    # 2-varaq: MXIK_Jamlama — MXIK bo'yicha 1 ta qator (2 xil tovar turi)
+    ws_mx = wb["MXIK_Jamlama"]
+    assert ws_mx["B6"].value == "03926001204000000"
+    assert ws_mx["E6"].value == 2
+    assert ws_mx["H6"].value == 10.0
+    assert ws_mx["J6"].value == 15.0
+
+    # 3-varaq: Kirimsiz_Sotuv_Tahlili — MXIK bo'yicha 1 ta qator (kirim 10, chiqim 15, BHMS 4 narx 20000)
+    ws_ks = wb["Kirimsiz_Sotuv_Tahlili"]
+    assert ws_ks["A4"].value == "03926001204000000"
+    assert ws_ks["E4"].value == 10.0
+    assert ws_ks["G4"].value == 15.0
+    assert ws_ks["I4"].value == 20000.0
+    assert ws_ks["B5"].value == "JAMI"

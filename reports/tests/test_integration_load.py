@@ -314,13 +314,15 @@ def test_mxik_grouping_and_preview_with_apostrophes(auth_client, settings, tmp_p
     process_report_batch(batch.id)
     batch.refresh_from_db()
 
-    # Kirim va Chiqim nomi turlicha bo'lsa ham MXIK ("10701001") bo'yicha 1 ta qatorga birlashishi kerak
-    assert batch.total_items_count == 1
-    item = batch.items.get()
-    assert item.tovar_id == "10701001"
-    assert item.kirim_soni == Decimal("10.000")
-    assert item.chiqim_soni == Decimal("15.000")
-    assert item.farq_ortiqcha_soni == Decimal("5.000")
+    # Moddiy_Hisobot / Svod Jadval: Tovar nomi bo'yicha 2 ta alohida qator;
+    # Kirimsiz sotuvlar va total_shortage_amount: MXIK ("10701001") bo'yicha 1 ta qator (kirim 10, chiqim 15 -> 5 ortiqcha)
+    assert batch.total_items_count == 2
+    assert set(batch.items.values_list("tovar_id", flat=True)) == {"10701001"}
+    assert batch.total_shortage_amount == Decimal("60000.00")
+
+    detail_html = client.get(reverse("reports:batch_detail", args=[batch.pk])).content.decode("utf-8")
+    assert "Svod Jadval (2)" in detail_html
+    assert "Kirimsiz Sotuvlar (1)" in detail_html
 
 
 @pytest.mark.django_db

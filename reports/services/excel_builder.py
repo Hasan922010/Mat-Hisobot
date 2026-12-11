@@ -10,6 +10,8 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from .audit_engine import aggregate_by_mxik
+
 _THIN_SIDE = Side(border_style="thin", color="CBD5E1")
 _BORDER_THIN = Border(left=_THIN_SIDE, right=_THIN_SIDE, top=_THIN_SIDE, bottom=_THIN_SIDE)
 
@@ -118,10 +120,11 @@ def build_report_workbook(
     _style_header_rows(ws_mh, (4, 5), 11, _FILL_EMERALD, _FILL_EMERALD_SUB)
 
     mxik_groups: OrderedDict[str, dict] = OrderedDict()
-    shortage_items: list[dict] = []
+    collected_items: list[dict] = []
     r_mh = 6
     for item in items:
-        mxik = str(_get(item, "tovar_id", "") or "").strip() or "-"
+        mxik_raw = str(_get(item, "tovar_id", "") or "").strip()
+        mxik = mxik_raw or "-"
         name = str(_get(item, "tovar_nomi_kirill", ""))
         birlik = str(_get(item, "birligi", "dona") or "dona")
         bosh_q = float(_get(item, "bosh_qoldiq_soni", 0))
@@ -129,17 +132,17 @@ def build_report_workbook(
         chiqim_q = float(_get(item, "chiqim_soni", 0))
         narx = float(_get(item, "ortacha_narx", 0))
 
-        if chiqim_q > (bosh_q + kirim_q):
-            shortage_items.append(
-                {
-                    "tovar_id": "" if mxik == "-" else mxik,
-                    "tovar_nomi_kirill": name,
-                    "bosh_qoldiq_soni": bosh_q,
-                    "kirim_soni": kirim_q,
-                    "chiqim_soni": chiqim_q,
-                    "ortacha_narx": narx,
-                }
-            )
+        collected_items.append(
+            {
+                "tovar_id": mxik_raw,
+                "tovar_nomi_kirill": name,
+                "birligi": birlik,
+                "bosh_qoldiq_soni": _get(item, "bosh_qoldiq_soni", 0),
+                "kirim_soni": _get(item, "kirim_soni", 0),
+                "chiqim_soni": _get(item, "chiqim_soni", 0),
+                "ortacha_narx": _get(item, "ortacha_narx", 0),
+            }
+        )
 
         row_vals = [
             _safe_cell_text(name),
@@ -346,6 +349,20 @@ def build_report_workbook(
     ws1["J3"], ws1["K3"], ws1["L3"], ws1["M3"] = "Soni", "Qoldiq", "Soni", "Ortiqcha"
 
     _style_header_rows(ws1, (2, 3), 13, _FILL_HEADER_BLUE, _FILL_SUBHEADER)
+
+    # 3-VARAQ: Kirimsiz_Sotuv_Tahlili (MXIK bo'yicha jamlangan; MXIK bo'sh bo'lsa Tovar nomi bo'yicha)
+    shortage_items = [
+        {
+            "tovar_id": g["tovar_id"],
+            "tovar_nomi_kirill": g["tovar_nomi_kirill"],
+            "bosh_qoldiq_soni": float(g["bosh_qoldiq_soni"]),
+            "kirim_soni": float(g["kirim_soni"]),
+            "chiqim_soni": float(g["chiqim_soni"]),
+            "ortacha_narx": float(g["ortacha_narx"]),
+        }
+        for g in aggregate_by_mxik(collected_items)
+        if g["farq_ortiqcha_soni"] > 0
+    ]
 
     row_num = 4
     for item in shortage_items:

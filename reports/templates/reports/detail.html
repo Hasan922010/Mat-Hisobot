@@ -170,8 +170,11 @@
         </form>
       </div>
 
-      <!-- 1. Svod Jadval -->
+      <!-- 1. Svod Jadval (Moddiy Hisobot — Tovar nomi bo'yicha) -->
       <div id="panel-svod" role="tabpanel" aria-labelledby="tab-svod" x-show="activeTab === 'svod'" class="overflow-x-auto">
+        <div class="px-4 py-2 bg-[#f8faf7] border-b border-[#dce2d9] text-[11px] text-[#5e6a61]">
+          Qoldiq va aylanma har bir <strong>Tovar nomi</strong> bo'yicha alohida hisoblangan (bir xil MXIK'dagi turli mahsulotlar aralashmaydi).
+        </div>
         <table class="min-w-full text-xs text-left">
           <thead class="bg-[#edf3ec] text-[#17241d] uppercase">
             <tr>
@@ -219,8 +222,11 @@
         {% endif %}
       </div>
 
-      <!-- 2. Kirimsiz Sotuvlar -->
+      <!-- 2. Kirimsiz Sotuvlar (MXIK bo'yicha) -->
       <div id="panel-shortage" role="tabpanel" aria-labelledby="tab-shortage" x-show="activeTab === 'shortage'" x-cloak class="overflow-x-auto">
+        <div class="px-4 py-2 bg-[#fbe8e5]/60 border-b border-[#e7c4be] text-[11px] text-[#792119]">
+          Kirimsiz sotuvlar <strong>MXIK</strong> kesimida jamlab hisoblangan (MXIK bo'sh bo'lsa tovar nomi bo'yicha).
+        </div>
         <table class="min-w-full text-xs text-left">
           <thead class="bg-[#fbe8e5] text-[#792119] uppercase">
             <tr>

@@ -6,6 +6,8 @@ import json
 import logging
 from decimal import Decimal
 
+from .audit_engine import aggregate_by_mxik
+
 logger = logging.getLogger(__name__)
 
 
@@ -16,7 +18,7 @@ def build_compact_metrics(batch, items: list[dict], marking_records: list[dict])
     total_outflow = sum((it["chiqim_summa"] for it in items), Decimal("0.00"))
     total_ending = sum((it["farq_qoldiq_summa"] for it in items), Decimal("0.00"))
 
-    shortage_items = [it for it in items if it["farq_ortiqcha_soni"] > 0]
+    shortage_items = [g for g in aggregate_by_mxik(items) if g["farq_ortiqcha_soni"] > 0]
     shortage_items.sort(key=lambda x: x["farq_ortiqcha_summa"], reverse=True)
 
     dead_stock = [

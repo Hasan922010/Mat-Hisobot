@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from reports.services.audit_engine import (
+    aggregate_by_mxik,
     clean_decimal,
     extract_mxik_code,
     map_headers,
@@ -233,6 +234,14 @@ def test_fuzzy_matcher_merges_near_duplicates_and_keeps_distinct():
     assert mapping["Шакар оқ 1к"] == "Шакар оқ 1кг"
     assert mapping["Ёғ кунгабоқар 5л"] == "Ёғ кунгабоқар 5л"
 
+    # Turli o'lcham (165 vs 175) yoki turli tomon (ЛҲ vs РҲ) tovarlari aslo birlashmasligi kerak
+    strict_map, strict_merged = deduplicate_names(
+        ["Автошина 165/70Р13", "Автошина 175/70Р13", "Кобалт сиденя губка ЛҲ", "Кобалт сиденя губка РҲ"],
+        threshold=92,
+    )
+    assert strict_merged == 0
+    assert len(set(strict_map.values())) == 4
+
 
 def test_fuzzy_merged_items_preserve_and_merge_marking_codes(tmp_path):
     kirim_path = tmp_path / "k.csv"
@@ -309,12 +318,56 @@ def test_extract_mxik_digits_from_mixed_name_and_group_files(tmp_path):
     ]).to_csv(chiqim_path, index=False)
 
     res = process_separate_files(kirim_path, chiqim_path)
-    assert len(res["items"]) == 1
-    item = res["items"][0]
-    assert item["tovar_id"] == "02710005002000000"
-    assert item["kirim_soni"] == Decimal("10.000")
-    assert item["chiqim_soni"] == Decimal("4.000")
-    assert item["farq_qoldiq_soni"] == Decimal("6.000")
+    # Moddiy_Hisobot / items: Tovar nomi bo'yicha 2 ta alohida qator (ikkalasida ham MXIK tozalangan)
+    assert len(res["items"]) == 2
+    assert {it["tovar_id"] for it in res["items"]} == {"02710005002000000"}
+    # MXIK_Jamlama va Kirimsiz_Sotuv_Tahlili: MXIK bo'yicha 1 ta qator (kirim 10 >= chiqim 4 -> kirimsiz 0)
+    mxik_rows = aggregate_by_mxik(res["items"])
+    assert len(mxik_rows) == 1
+    assert mxik_rows[0]["tovar_id"] == "02710005002000000"
+    assert mxik_rows[0]["types_count"] == 2
+    assert mxik_rows[0]["kirim_soni"] == Decimal("10.000")
+    assert mxik_rows[0]["chiqim_soni"] == Decimal("4.000")
+    assert mxik_rows[0]["farq_qoldiq_soni"] == Decimal("6.000")
+    assert res["total_shortage_amount"] == Decimal("0.00")
+
+
+def test_moddiy_hisobot_groups_by_product_name_not_mxik(tmp_path):
+    """Bir xil MXIK ostidagi turli tovarlar Moddiy_Hisobot'da alohida, MXIK_Jamlama'da esa birga hisoblanishi kerak."""
+    kirim_path = tmp_path / "same_mxik_k.csv"
+    chiqim_path = tmp_path / "same_mxik_c.csv"
+    pd.DataFrame([
+        {"MXIK": "03926001204000000", "Tovar": "Бачок расширительный Дамас", "Soni": "20", "Summa": "500000"},
+        {"MXIK": "03926001204000000", "Tovar": "Ручка двери наружная Дамас", "Soni": "100", "Summa": "900000"},
+    ]).to_csv(kirim_path, index=False)
+    pd.DataFrame([
+        {"MXIK": "03926001204000000", "Tovar": "бачок расширительный дамас", "Soni": "6", "Summa": "210000"},
+        {"MXIK": "03926001204000000", "Tovar": "Ручка двери наружная Дама", "Soni": "10", "Summa": "150000"},
+    ]).to_csv(chiqim_path, index=False)
+
+    res = process_separate_files(kirim_path, chiqim_path)
+    assert len(res["items"]) == 2
+    by_name = {it["tovar_nomi_kirill"]: it for it in res["items"]}
+
+    bachok = by_name["Бачок расширительный Дамас"]
+    assert bachok["kirim_soni"] == Decimal("20.000")
+    assert bachok["chiqim_soni"] == Decimal("6.000")
+    assert bachok["farq_qoldiq_soni"] == Decimal("14.000")
+    assert bachok["ortacha_narx"] == Decimal("25000.00")
+
+    ruchka = by_name["Ручка двери наружная Дамас"]
+    assert ruchka["kirim_soni"] == Decimal("100.000")
+    assert ruchka["chiqim_soni"] == Decimal("10.000")
+    assert ruchka["farq_qoldiq_soni"] == Decimal("90.000")
+    assert ruchka["ortacha_narx"] == Decimal("9000.00")
+    assert ruchka["is_fuzzy_merged"] is True
+
+    mxik_rows = aggregate_by_mxik(res["items"])
+    assert len(mxik_rows) == 1
+    assert mxik_rows[0]["types_count"] == 2
+    assert mxik_rows[0]["kirim_soni"] == Decimal("120.000")
+    assert mxik_rows[0]["chiqim_soni"] == Decimal("16.000")
+    assert mxik_rows[0]["farq_qoldiq_soni"] == Decimal("104.000")
 
 
 def test_online_nkm_uzbek_cyrillic_headers_and_multiline_header_normalization(tmp_path):

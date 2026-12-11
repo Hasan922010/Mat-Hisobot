@@ -6,6 +6,7 @@ from zipfile import ZipFile
 
 from reports.services.ai_advisor import build_compact_metrics
 from reports.services.audit_engine import (
+    aggregate_by_mxik,
     check_files_compatibility,
     process_inventory_file,
     process_separate_files,
@@ -56,9 +57,10 @@ def run_audit(batch):
         year=batch["year"], period_label=batch["period"], total_shortage_amount=result["total_shortage_amount"],
         marking_discrepancy_count=result["marking_discrepancy_count"],
     ), items, marking)
+    mxik_shortages = [g for g in aggregate_by_mxik(items) if g["farq_ortiqcha_soni"] > 0]
     summary = {
         "items": len(items),
-        "shortages": sum(item["farq_ortiqcha_soni"] > 0 for item in items),
+        "shortages": len(mxik_shortages),
         "marking": len(marking),
         "discrepancies": result["marking_discrepancy_count"],
         "fuzzyMerged": result["fuzzy_merged_count"],
@@ -68,7 +70,7 @@ def run_audit(batch):
         "inventoryDays": metrics["dio_kun"],
         "warnings": warnings,
     }
-    return {"summary": summary, "items": items, "marking": marking}
+    return {"summary": summary, "items": items, "shortages": mxik_shortages, "marking": marking}
 
 
 def audit_json(batch_json):
