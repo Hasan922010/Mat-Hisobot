@@ -32,8 +32,16 @@ def _get_user_batch(request, pk: int) -> ReportBatch:
 
 
 def _extract_col_map(post_data, prefix: str) -> dict[str, str]:
-    marking_canonical = "kirim_markirovka" if prefix == "kirim" else "chiqim_markirovka"
-    qty_canonical = "kirim_soni" if prefix == "kirim" else "chiqim_soni"
+    marking_canonical = {
+        "bosh": "bosh_markirovka",
+        "kirim": "kirim_markirovka",
+        "chiqim": "chiqim_markirovka",
+    }[prefix]
+    qty_canonical = {
+        "bosh": "bosh_qoldiq_soni",
+        "kirim": "kirim_soni",
+        "chiqim": "chiqim_soni",
+    }[prefix]
     field_pairs = (
         ("tovar_id", f"{prefix}_col_mxik"),
         (marking_canonical, f"{prefix}_col_markirovka"),
@@ -54,7 +62,7 @@ def preview_file(request):
         return HttpResponse(status=405)
 
     role = request.POST.get("role", "kirim")
-    if role not in ("kirim", "chiqim"):
+    if role not in ("bosh", "kirim", "chiqim"):
         role = "kirim"
 
     uploaded_file = request.FILES.get(f"{role}_file")
@@ -78,14 +86,18 @@ def preview_file(request):
 
     headers = preview["headers"]
     detected = map_headers(headers)
-    soni_default = (
-        detected.get("kirim_soni" if role == "kirim" else "chiqim_soni")
-        or detected.get("quantity", "")
-    )
-    markirovka_default = (
-        detected.get("kirim_markirovka" if role == "kirim" else "chiqim_markirovka")
-        or detected.get("markirovka", "")
-    )
+    if role == "bosh":
+        soni_default = detected.get("bosh_qoldiq_soni") or detected.get("quantity") or detected.get("kirim_soni", "")
+        markirovka_default = detected.get("bosh_markirovka") or detected.get("markirovka", "")
+        role_label = "Boshlang'ich qoldiq (ixtiyoriy)"
+    elif role == "kirim":
+        soni_default = detected.get("kirim_soni") or detected.get("quantity", "")
+        markirovka_default = detected.get("kirim_markirovka") or detected.get("markirovka", "")
+        role_label = "Kirim hujjati"
+    else:
+        soni_default = detected.get("chiqim_soni") or detected.get("quantity", "")
+        markirovka_default = detected.get("chiqim_markirovka") or detected.get("markirovka", "")
+        role_label = "Chiqim hujjati"
     auto_map = {
         "mxik": detected.get("tovar_id", ""),
         "markirovka": markirovka_default,
@@ -99,7 +111,7 @@ def preview_file(request):
         "reports/partials/file_preview.html",
         {
             "role": role,
-            "role_label": "Kirim hujjati" if role == "kirim" else "Chiqim hujjati",
+            "role_label": role_label,
             "filename": uploaded_file.name,
             "headers": headers,
             "rows": preview["rows"],
@@ -120,11 +132,16 @@ def check_compatibility(request):
     if request.method != "POST":
         return HttpResponse(status=405)
 
+    bosh_file = request.FILES.get("bosh_file")
     kirim_file = request.FILES.get("kirim_file")
     chiqim_file = request.FILES.get("chiqim_file")
     errors: list[str] = []
 
-    for label, f in (("Kirim hujjati", kirim_file), ("Chiqim hujjati", chiqim_file)):
+    file_checks = [("Kirim hujjati", kirim_file), ("Chiqim hujjati", chiqim_file)]
+    if bosh_file:
+        file_checks.insert(0, ("Boshlang'ich qoldiq", bosh_file))
+
+    for label, f in file_checks:
         try:
             validate_uploaded_file(f)
         except ValidationError as exc:
@@ -137,8 +154,10 @@ def check_compatibility(request):
             {"result": {"compatible": False, "errors": errors, "warnings": []}},
         )
 
+    bosh_col_map = _extract_col_map(request.POST, "bosh") if bosh_file else {}
     kirim_col_map = _extract_col_map(request.POST, "kirim")
     chiqim_col_map = _extract_col_map(request.POST, "chiqim")
+    bosh_sheet = request.POST.get("bosh_sheet", "").strip() or None
     kirim_sheet = request.POST.get("kirim_sheet", "").strip() or None
     chiqim_sheet = request.POST.get("chiqim_sheet", "").strip() or None
     result = check_files_compatibility(
@@ -148,6 +167,9 @@ def check_compatibility(request):
         chiqim_col_map=chiqim_col_map,
         kirim_sheet=kirim_sheet,
         chiqim_sheet=chiqim_sheet,
+        bosh_file=bosh_file,
+        bosh_col_map=bosh_col_map,
+        bosh_sheet=bosh_sheet,
     )
     return render(request, "reports/partials/compatibility_result.html", {"result": result})
 
@@ -160,6 +182,7 @@ def dashboard(request):
         year_raw = request.POST.get("year", "").strip()
         period_label = request.POST.get("period_label", "Yillik").strip() or "Yillik"
 
+        bosh_file = request.FILES.get("bosh_file")
         kirim_file = request.FILES.get("kirim_file")
         chiqim_file = request.FILES.get("chiqim_file")
         legacy_file = request.FILES.get("file")
@@ -168,14 +191,16 @@ def dashboard(request):
             messages.error(request, "Korxona nomi, STIR va yilni to'g'ri kiriting.")
             return redirect("reports:dashboard")
 
-        if legacy_file and not (kirim_file or chiqim_file):
+        if legacy_file and not (bosh_file or kirim_file or chiqim_file):
             try:
                 validate_uploaded_file(legacy_file)
             except ValidationError as exc:
                 messages.error(request, exc.message)
                 return redirect("reports:dashboard")
+            bosh_col_map = {}
             kirim_col_map = {}
             chiqim_col_map = {}
+            bosh_sheet = None
             kirim_sheet = None
             chiqim_sheet = None
         else:
@@ -183,14 +208,18 @@ def dashboard(request):
                 messages.error(request, "Alohida Kirim va Chiqim hujjatlarining ikkalasini ham tanlang.")
                 return redirect("reports:dashboard")
             try:
+                if bosh_file:
+                    validate_uploaded_file(bosh_file)
                 validate_uploaded_file(kirim_file)
                 validate_uploaded_file(chiqim_file)
             except ValidationError as exc:
                 messages.error(request, exc.message)
                 return redirect("reports:dashboard")
 
+            bosh_col_map = _extract_col_map(request.POST, "bosh") if bosh_file else {}
             kirim_col_map = _extract_col_map(request.POST, "kirim")
             chiqim_col_map = _extract_col_map(request.POST, "chiqim")
+            bosh_sheet = request.POST.get("bosh_sheet", "").strip() or None
             kirim_sheet = request.POST.get("kirim_sheet", "").strip() or None
             chiqim_sheet = request.POST.get("chiqim_sheet", "").strip() or None
             compat = check_files_compatibility(
@@ -200,6 +229,9 @@ def dashboard(request):
                 chiqim_col_map=chiqim_col_map,
                 kirim_sheet=kirim_sheet,
                 chiqim_sheet=chiqim_sheet,
+                bosh_file=bosh_file,
+                bosh_col_map=bosh_col_map,
+                bosh_sheet=bosh_sheet,
             )
             if not compat["compatible"]:
                 for err in compat["errors"]:
@@ -221,11 +253,14 @@ def dashboard(request):
             year=int(year_raw),
             period_label=period_label,
             uploaded_file=legacy_file,
+            bosh_file=bosh_file,
             kirim_file=kirim_file,
             chiqim_file=chiqim_file,
             column_config={
+                "bosh": bosh_col_map,
                 "kirim": kirim_col_map,
                 "chiqim": chiqim_col_map,
+                "bosh_sheet": bosh_sheet,
                 "kirim_sheet": kirim_sheet,
                 "chiqim_sheet": chiqim_sheet,
             },
@@ -384,7 +419,7 @@ def export_excel(request, pk: int):
 def delete_batch(request, pk: int):
     batch = _get_user_batch(request, pk)
     label = f"{batch.company.name} ({batch.year})"
-    for f in (batch.uploaded_file, batch.kirim_file, batch.chiqim_file):
+    for f in (batch.uploaded_file, batch.bosh_file, batch.kirim_file, batch.chiqim_file):
         if f and f.name:
             f.delete(save=False)
     batch.delete()

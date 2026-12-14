@@ -4,8 +4,11 @@
       <span aria-hidden="true">&#10003;</span>
       <span>Hujjatlar mos keldi — importga tayyor</span>
     </div>
-    {% if result.kirim_map or result.chiqim_map %}
+    {% if result.bosh_map or result.kirim_map or result.chiqim_map %}
       <div class="text-emerald-800 space-y-0.5">
+        {% if result.bosh_map %}
+          <div><strong>Boshlang'ich qoldiq ustunlari:</strong> {{ result.bosh_map.values|join:", " }}</div>
+        {% endif %}
         <div><strong>Kirim ustunlari:</strong> {{ result.kirim_map.values|join:", " }}</div>
         <div><strong>Chiqim ustunlari:</strong> {{ result.chiqim_map.values|join:", " }}</div>
       </div>

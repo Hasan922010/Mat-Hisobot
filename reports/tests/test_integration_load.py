@@ -549,3 +549,116 @@ def test_whitenoise_serves_static_in_production_without_collectstatic(settings, 
         assert resp.status_code == 200
         body = b"".join(resp.streaming_content) if getattr(resp, "streaming", False) else resp.content
         assert expected_snippet.lower() in body.lower()
+
+
+@pytest.mark.django_db
+def test_optional_bosh_file_preview_compatibility_upload_and_delete(client, django_user_model, monkeypatch, settings, tmp_path):
+    """Ixtiyoriy Boshlang'ich qoldiq hujjati preview, moslik, hisob-kitob, markirovka va o'chirishda to'g'ri ishlashi kerak."""
+    from pathlib import Path
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    settings.MEDIA_ROOT = tmp_path / "media_bosh"
+    user = django_user_model.objects.create_user(username="bosh_tester", password="Password123!")
+    client.force_login(user)
+
+    monkeypatch.setattr("reports.views.async_task", lambda func, bid: process_report_batch(bid))
+
+    bosh_csv = (
+        "MXIK,Tovar nomi,Soni,Summa,Markirovka\n"
+        "01010001001000001,Shakar oq,10,100000,DM1;DM2\n"
+        "01010001001000002,Choy qora,5,75000,\n"
+    ).encode("utf-8")
+    kirim_csv = (
+        "MXIK,Tovar nomi,Soni,Summa,Markirovka\n"
+        "01010001001000001,Shakar oq,5,65000,DM3\n"
+    ).encode("utf-8")
+    chiqim_csv = (
+        "MXIK,Tovar nomi,Soni,Summa,Markirovka\n"
+        "01010001001000001,Shakar oq,12,240000,DM1;DM3\n"
+        "01010001001000002,Choy qora,3,60000,\n"
+    ).encode("utf-8")
+
+    # 1. Preview role="bosh"
+    prev_resp = client.post(
+        reverse("reports:preview_file"),
+        {"role": "bosh", "bosh_file": SimpleUploadedFile("bosh.csv", bosh_csv, content_type="text/csv")},
+    )
+    assert prev_resp.status_code == 200
+    prev_html = prev_resp.content.decode("utf-8")
+    assert "Boshlang&#x27;ich qoldiq (ixtiyoriy)" in prev_html
+    assert 'name="bosh_col_tovar"' in prev_html
+
+    # 2. Check compatibility with optional bosh_file
+    compat_resp = client.post(
+        reverse("reports:check_compatibility"),
+        {
+            "bosh_file": SimpleUploadedFile("bosh.csv", bosh_csv, content_type="text/csv"),
+            "kirim_file": SimpleUploadedFile("kirim.csv", kirim_csv, content_type="text/csv"),
+            "chiqim_file": SimpleUploadedFile("chiqim.csv", chiqim_csv, content_type="text/csv"),
+            "bosh_col_mxik": "MXIK",
+            "bosh_col_tovar": "Tovar nomi",
+            "bosh_col_soni": "Soni",
+            "bosh_col_summa": "Summa",
+            "bosh_col_markirovka": "Markirovka",
+        },
+    )
+    assert compat_resp.status_code == 200
+    compat_html = compat_resp.content.decode("utf-8")
+    assert "Hujjatlar mos keldi" in compat_html
+    assert "Boshlang'ich qoldiq ustunlari:" in compat_html
+
+    # 3. Dashboard POST with bosh_file + kirim_file + chiqim_file
+    up_resp = client.post(
+        reverse("reports:dashboard"),
+        {
+            "company_name": "Bosh Qoldiq Test MCHJ",
+            "stir": "309887766",
+            "year": "2026",
+            "period_label": "Yillik",
+            "bosh_file": SimpleUploadedFile("bosh.csv", bosh_csv, content_type="text/csv"),
+            "kirim_file": SimpleUploadedFile("kirim.csv", kirim_csv, content_type="text/csv"),
+            "chiqim_file": SimpleUploadedFile("chiqim.csv", chiqim_csv, content_type="text/csv"),
+            "bosh_col_mxik": "MXIK",
+            "bosh_col_tovar": "Tovar nomi",
+            "bosh_col_soni": "Soni",
+            "bosh_col_summa": "Summa",
+            "bosh_col_markirovka": "Markirovka",
+        },
+    )
+    assert up_resp.status_code == 302
+    batch = ReportBatch.objects.get(company__stir="309887766")
+    assert batch.status == "COMPLETED"
+    assert batch.bosh_file
+    bosh_disk_path = Path(batch.bosh_file.path)
+    assert bosh_disk_path.exists()
+
+    by_id = {it.tovar_id: it for it in batch.items.all()}
+    # Shakar: bosh=10 (100k) + kirim=5 (65k) -> avg=11,000; chiqim=12 -> qoldiq=3, ortiqcha=0
+    shakar = by_id["01010001001000001"]
+    assert shakar.bosh_qoldiq_soni == Decimal("10.000")
+    assert shakar.kirim_soni == Decimal("5.000")
+    assert shakar.chiqim_soni == Decimal("12.000")
+    assert shakar.farq_qoldiq_soni == Decimal("3.000")
+    assert shakar.farq_ortiqcha_soni == Decimal("0.000")
+    assert shakar.ortacha_narx == Decimal("11000.00")
+
+    # Choy: faqat bosh=5 (75k -> avg=15,000), kirim=0, chiqim=3 -> qoldiq=2, ortiqcha=0
+    choy = by_id["01010001001000002"]
+    assert choy.bosh_qoldiq_soni == Decimal("5.000")
+    assert choy.kirim_soni == Decimal("0.000")
+    assert choy.chiqim_soni == Decimal("3.000")
+    assert choy.farq_qoldiq_soni == Decimal("2.000")
+    assert choy.farq_ortiqcha_soni == Decimal("0.000")
+    assert choy.ortacha_narx == Decimal("15000.00")
+    assert batch.total_shortage_amount == Decimal("0.00")
+
+    # Markirovka: bosh=[DM1, DM2], kirim=[DM3], chiqim=[DM1, DM3] -> qoldiq=[DM2], ghost=[]
+    m = batch.marking_records.get(tovar_id="01010001001000001")
+    assert m.bosh_markirovka_soni == 2
+    assert m.qoldiq_markirovkalar == ["DM2"]
+    assert m.noma_lum_chiqim_markirovkalar == []
+
+    # 4. O'chirishda bosh_file ham diskdan o'chirilishi kerak
+    del_resp = client.post(reverse("reports:delete_batch", args=[batch.pk]))
+    assert del_resp.status_code == 302
+    assert not bosh_disk_path.exists()

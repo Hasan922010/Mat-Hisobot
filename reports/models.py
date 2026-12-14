@@ -37,6 +37,7 @@ class ReportBatch(models.Model):
     progress_percent = models.IntegerField(default=0)
     error_message = models.TextField(blank=True)
     uploaded_file = models.FileField(upload_to="uploads/%Y/%m/", null=True, blank=True)
+    bosh_file = models.FileField(upload_to="uploads/%Y/%m/", null=True, blank=True)
     kirim_file = models.FileField(upload_to="uploads/%Y/%m/", null=True, blank=True)
     chiqim_file = models.FileField(upload_to="uploads/%Y/%m/", null=True, blank=True)
     column_config = models.JSONField(default=dict, blank=True)

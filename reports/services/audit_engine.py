@@ -231,6 +231,7 @@ def _clean_numeric_series(series: pd.Series) -> pd.Series:
 
 
 _SHEET_ROLE_KEYWORDS = {
+    "bosh": ("bosh", "бош", "qoldiq", "қолдиқ", "остаток", "нач", "opening"),
     "kirim": ("kirim", "кирим", "приход", "поступление", "inflow"),
     "chiqim": ("chiqim", "чиким", "чиқим", "расход", "продажа", "реализация", "sotuv", "outflow"),
 }
@@ -384,20 +385,37 @@ def check_files_compatibility(
     chiqim_col_map: dict[str, str] | None = None,
     kirim_sheet: str | None = None,
     chiqim_sheet: str | None = None,
+    bosh_file=None,
+    bosh_col_map: dict[str, str] | None = None,
+    bosh_sheet: str | None = None,
 ) -> dict:
-    """Alohida Kirim va Chiqim hujjatlarining ustunlari va kalitlari mosligini tekshiradi."""
+    """Alohida (ixtiyoriy Boshlang'ich qoldiq), Kirim va Chiqim hujjatlarining ustunlari mosligini tekshiradi."""
     errors: list[str] = []
     warnings: list[str] = []
+    bosh_map: dict[str, str] = {}
+
+    if bosh_file is not None:
+        try:
+            bosh_cols = read_file_headers(bosh_file, role="bosh", sheet_name=bosh_sheet)
+        except Exception as exc:
+            return {"compatible": False, "errors": [f"Boshlang'ich qoldiq faylini o'qishda xatolik: {exc}"], "warnings": [], "bosh_map": {}, "kirim_map": {}, "chiqim_map": {}}
+        bosh_map = map_headers(bosh_cols)
+        if bosh_col_map:
+            bosh_map.update({k: v for k, v in bosh_col_map.items() if v})
+        if "tovar_nomi" not in bosh_map:
+            errors.append("Boshlang'ich qoldiq hujjatida tovar nomi ustuni topilmadi (masalan: 'Tovar nomi', 'Наименование').")
+        if "bosh_qoldiq_soni" not in bosh_map and "quantity" not in bosh_map and "kirim_soni" not in bosh_map:
+            errors.append("Boshlang'ich qoldiq hujjatida miqdor ustuni topilmadi (masalan: 'Bosh qoldiq', 'Soni', 'Miqdor', 'Количество').")
 
     try:
         kirim_cols = read_file_headers(kirim_file, role="kirim", sheet_name=kirim_sheet)
     except Exception as exc:
-        return {"compatible": False, "errors": [f"Kirim faylini o'qishda xatolik: {exc}"], "warnings": [], "kirim_map": {}, "chiqim_map": {}}
+        return {"compatible": False, "errors": [f"Kirim faylini o'qishda xatolik: {exc}"], "warnings": [], "bosh_map": bosh_map, "kirim_map": {}, "chiqim_map": {}}
 
     try:
         chiqim_cols = read_file_headers(chiqim_file, role="chiqim", sheet_name=chiqim_sheet)
     except Exception as exc:
-        return {"compatible": False, "errors": [f"Chiqim faylini o'qishda xatolik: {exc}"], "warnings": [], "kirim_map": {}, "chiqim_map": {}}
+        return {"compatible": False, "errors": [f"Chiqim faylini o'qishda xatolik: {exc}"], "warnings": [], "bosh_map": bosh_map, "kirim_map": {}, "chiqim_map": {}}
 
     kirim_map = map_headers(kirim_cols)
     if kirim_col_map:
@@ -419,18 +437,14 @@ def check_files_compatibility(
 
     if ("tovar_id" in kirim_map) != ("tovar_id" in chiqim_map):
         warnings.append("Bir hujjatda Tovar ID/MXIK ustuni bor, ikkinchisida yo'q — tovarlar Kirill nomi bo'yicha moslashtiriladi.")
-    if (
-        "ortacha_narx" not in kirim_map
-        and "ortacha_narx" not in chiqim_map
-        and "summa" not in kirim_map
-        and "summa" not in chiqim_map
-    ):
-        warnings.append("Ikkala hujjatda ham narx yoki summa ustuni topilmadi — summalar 0.00 ko'rinishida hisoblanadi.")
+    if not any("ortacha_narx" in m or "summa" in m for m in (bosh_map, kirim_map, chiqim_map)):
+        warnings.append("Hujjatlarda narx yoki summa ustuni topilmadi — summalar 0.00 ko'rinishida hisoblanadi.")
 
     return {
         "compatible": len(errors) == 0,
         "errors": errors,
         "warnings": warnings,
+        "bosh_map": bosh_map,
         "kirim_map": kirim_map,
         "chiqim_map": chiqim_map,
     }
@@ -448,11 +462,11 @@ def _read_chunks_into_acc(
 ) -> bool:
     """
     Faylni oqimli o'qib, agg_chunks va marking_acc ga yig'adi.
-    mode: 'combined' | 'kirim' | 'chiqim'
+    mode: 'combined' | 'bosh' | 'kirim' | 'chiqim'
     """
     has_marking_cols = False
     header_map: dict[str, str] | None = None
-    role = mode if mode in ("kirim", "chiqim") else None
+    role = mode if mode in ("bosh", "kirim", "chiqim") else None
 
     for chunk_idx, raw_df in enumerate(_iter_file_chunks(path, role=role, sheet_name=sheet_name)):
         if raw_df.empty:
@@ -491,7 +505,12 @@ def _read_chunks_into_acc(
         )
         df.loc[df["birligi"] == "", "birligi"] = "dona"
 
-        if mode == "kirim":
+        if mode == "bosh":
+            b_col = header_map.get("bosh_qoldiq_soni") or header_map.get("quantity") or header_map.get("kirim_soni")
+            df["bosh_qoldiq_soni"] = _clean_numeric_series(raw_df.loc[df.index, b_col]) if b_col else 0.0
+            df["kirim_soni"] = 0.0
+            df["chiqim_soni"] = 0.0
+        elif mode == "kirim":
             df["bosh_qoldiq_soni"] = (
                 _clean_numeric_series(raw_df.loc[df.index, header_map["bosh_qoldiq_soni"]])
                 if "bosh_qoldiq_soni" in header_map else 0.0
@@ -511,7 +530,9 @@ def _read_chunks_into_acc(
                     if num_col in header_map else 0.0
                 )
 
-        if mode == "kirim":
+        if mode == "bosh":
+            qty_for_price = df["bosh_qoldiq_soni"]
+        elif mode == "kirim":
             qty_for_price = np.where(df["kirim_soni"] > 0, df["kirim_soni"], df["bosh_qoldiq_soni"])
         elif mode == "chiqim":
             qty_for_price = df["chiqim_soni"]
@@ -556,15 +577,20 @@ def _read_chunks_into_acc(
 
         # Markirovka kodlarini yig'ish (agar ustunlar mavjud bo'lsa)
         if has_marking_cols:
-            bosh_col = header_map.get("bosh_markirovka") if mode != "chiqim" else None
-            kirim_col = (
-                (header_map.get("kirim_markirovka") or header_map.get("markirovka"))
-                if mode in ("combined", "kirim") else None
-            )
-            chiqim_col = (
-                (header_map.get("chiqim_markirovka") or (header_map.get("markirovka") if mode == "chiqim" else None))
-                if mode in ("combined", "chiqim") else None
-            )
+            if mode == "bosh":
+                bosh_col = header_map.get("bosh_markirovka") or header_map.get("markirovka")
+                kirim_col = None
+                chiqim_col = None
+            else:
+                bosh_col = header_map.get("bosh_markirovka") if mode != "chiqim" else None
+                kirim_col = (
+                    (header_map.get("kirim_markirovka") or header_map.get("markirovka"))
+                    if mode in ("combined", "kirim") else None
+                )
+                chiqim_col = (
+                    (header_map.get("chiqim_markirovka") or (header_map.get("markirovka") if mode == "chiqim" else None))
+                    if mode in ("combined", "chiqim") else None
+                )
 
             tids = df["tovar_id"].tolist()
             tnames = df["tovar_nomi_kirill"].tolist()
@@ -941,35 +967,52 @@ def process_separate_files(
     chiqim_col_map: dict[str, str] | None = None,
     kirim_sheet: str | None = None,
     chiqim_sheet: str | None = None,
+    bosh_path: str | Path | None = None,
+    bosh_col_map: dict[str, str] | None = None,
+    bosh_sheet: str | None = None,
 ) -> dict:
-    """Alohida Kirim va Chiqim hujjatlarini oqimli o'qib, birlashtiradi va audit qiladi."""
+    """Alohida (ixtiyoriy Boshlang'ich qoldiq), Kirim va Chiqim hujjatlarini oqimli o'qib, birlashtiradi va audit qiladi."""
     agg_chunks: list[pd.DataFrame] = []
     marking_acc: dict[str, dict] = {}
+    has_bosh_marking = False
+    if bosh_path:
+        has_bosh_marking = _read_chunks_into_acc(
+            Path(bosh_path),
+            "bosh",
+            agg_chunks,
+            marking_acc,
+            progress_callback,
+            progress_base=12,
+            explicit_map=bosh_col_map,
+            sheet_name=bosh_sheet,
+        )
+        if progress_callback:
+            progress_callback(25)
     has_kirim_marking = _read_chunks_into_acc(
         Path(kirim_path),
         "kirim",
         agg_chunks,
         marking_acc,
         progress_callback,
-        progress_base=15,
+        progress_base=25 if bosh_path else 15,
         explicit_map=kirim_col_map,
         sheet_name=kirim_sheet,
     )
     if progress_callback:
-        progress_callback(40)
+        progress_callback(45)
     has_chiqim_marking = _read_chunks_into_acc(
         Path(chiqim_path),
         "chiqim",
         agg_chunks,
         marking_acc,
         progress_callback,
-        progress_base=40,
+        progress_base=45,
         explicit_map=chiqim_col_map,
         sheet_name=chiqim_sheet,
     )
     return _finalize_svod_and_marking(
         agg_chunks,
         marking_acc,
-        has_kirim_marking or has_chiqim_marking,
+        has_bosh_marking or has_kirim_marking or has_chiqim_marking,
         progress_callback,
     )

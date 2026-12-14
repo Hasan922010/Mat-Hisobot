@@ -35,6 +35,9 @@ def process_report_batch(batch_id: int) -> None:
                 chiqim_col_map=col_cfg.get("chiqim"),
                 kirim_sheet=col_cfg.get("kirim_sheet"),
                 chiqim_sheet=col_cfg.get("chiqim_sheet"),
+                bosh_path=batch.bosh_file.path if batch.bosh_file else None,
+                bosh_col_map=col_cfg.get("bosh"),
+                bosh_sheet=col_cfg.get("bosh_sheet"),
             )
         else:
             result = process_inventory_file(

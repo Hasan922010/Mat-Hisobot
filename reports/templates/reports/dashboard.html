@@ -8,20 +8,26 @@
     <span>AUDIT ISH MAYDONI</span>
   </p>
   <h1 class="text-3xl sm:text-5xl font-bold tracking-[-0.04em] text-[#17241d] leading-tight">Moddiy hisobotlar</h1>
-  <p class="text-sm sm:text-base text-[#5e6a61] mt-2">Kirim, chiqim va markirovka ma'lumotlarini tekshiring.</p>
+  <p class="text-sm sm:text-base text-[#5e6a61] mt-2">Boshlang'ich qoldiq, kirim, chiqim va markirovka ma'lumotlarini tekshiring.</p>
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start" x-data="{
   mode: 'separate',
+  boshName: '',
   kirimName: '',
   chiqimName: '',
   combinedName: '',
+  dragB: false,
   dragK: false,
   dragC: false,
   dragU: false,
   submitting: false,
   clearFile(role) {
-    if (role === 'kirim') {
+    if (role === 'bosh') {
+      this.boshName = '';
+      this.$refs.boshInput.value = '';
+      document.getElementById('bosh-preview').innerHTML = '';
+    } else if (role === 'kirim') {
       this.kirimName = '';
       this.$refs.kirimInput.value = '';
       document.getElementById('kirim-preview').innerHTML = '';
@@ -98,11 +104,41 @@
         </div>
       </div>
 
-      <!-- Alohida Kirim + Chiqim -->
+      <!-- Alohida Boshlang'ich qoldiq (ixtiyoriy) + Kirim + Chiqim -->
       <div x-show="mode === 'separate'" class="space-y-3.5">
         <div>
           <div class="flex items-center justify-between mb-1">
-            <label for="kirim_file" class="block text-xs font-semibold text-[#17241d]">1. Kirim hujjati</label>
+            <label for="bosh_file" class="flex items-center gap-1.5 text-xs font-semibold text-[#17241d]">
+              <span>1. Boshlang'ich qoldiq</span>
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#edf3ec] text-[#5e6a61]">Ixtiyoriy</span>
+            </label>
+            <button type="button" x-show="boshName" x-cloak @click="clearFile('bosh')"
+              class="text-xs text-[#5e6a61] hover:text-[#9c2d25] underline transition">Bekor qilish</button>
+          </div>
+          <label
+            for="bosh_file"
+            @dragover.prevent="dragB = true"
+            @dragleave.prevent="dragB = false"
+            @drop.prevent="dragB = false; $refs.boshInput.files = $event.dataTransfer.files; boshName = $event.dataTransfer.files[0]?.name || ''; $refs.boshInput.dispatchEvent(new Event('change', { bubbles: true }))"
+            :class="dragB ? 'border-[#234c38] bg-[#eaf1e6]' : (boshName ? 'border-[#538549] bg-[#eef5ea]' : 'border-[#c8d2c8] bg-[#f8faf7]')"
+            class="flex flex-col items-center justify-center border border-dashed rounded-xl p-4 cursor-pointer hover:border-[#234c38] transition text-center"
+          >
+            <span class="text-xs font-semibold" :class="boshName ? 'text-[#234c38]' : 'text-[#5e6a61]'" x-text="boshName ? '✓ ' + boshName : 'Boshlang\'ich qoldiq fayli (ixtiyoriy)'"></span>
+            <input x-ref="boshInput" id="bosh_file" name="bosh_file" type="file" accept=".xlsx,.xls,.csv"
+              :disabled="mode !== 'separate'" class="sr-only"
+              hx-post="{% url 'reports:preview_file' %}"
+              hx-encoding="multipart/form-data"
+              hx-trigger="change"
+              hx-vals='{"role": "bosh"}'
+              hx-target="#bosh-preview"
+              hx-indicator="#preview-loading"
+              @change="boshName = $event.target.files[0]?.name || ''; document.getElementById('compatibility-result').innerHTML = ''; scrollPreviewOnMobile()">
+          </label>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label for="kirim_file" class="block text-xs font-semibold text-[#17241d]">2. Kirim hujjati</label>
             <button type="button" x-show="kirimName" x-cloak @click="clearFile('kirim')"
               class="text-xs text-[#5e6a61] hover:text-[#9c2d25] underline transition">Bekor qilish</button>
           </div>
@@ -129,7 +165,7 @@
 
         <div>
           <div class="flex items-center justify-between mb-1">
-            <label for="chiqim_file" class="block text-xs font-semibold text-[#17241d]">2. Chiqim hujjati</label>
+            <label for="chiqim_file" class="block text-xs font-semibold text-[#17241d]">3. Chiqim hujjati</label>
             <button type="button" x-show="chiqimName" x-cloak @click="clearFile('chiqim')"
               class="text-xs text-[#5e6a61] hover:text-[#9c2d25] underline transition">Bekor qilish</button>
           </div>
@@ -209,7 +245,7 @@
 
   <!-- O'ng tomon: Real-time Ustunlar Mosligi + Hisobotlar tarixi -->
   <section class="lg:col-span-2 space-y-6">
-    <div id="preview-panel" x-show="mode === 'separate' && (kirimName || chiqimName)" x-transition x-cloak
+    <div id="preview-panel" x-show="mode === 'separate' && (boshName || kirimName || chiqimName)" x-transition x-cloak
       class="bg-white border border-[#c8d2c8] rounded-2xl p-6 space-y-4">
       <div class="flex items-center justify-between border-b border-[#dce2d9] pb-3">
         <div>
@@ -225,6 +261,7 @@
           Yuklanmoqda...
         </span>
       </div>
+      <div id="bosh-preview"></div>
       <div id="kirim-preview"></div>
       <div id="chiqim-preview"></div>
     </div>
