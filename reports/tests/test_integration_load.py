@@ -544,6 +544,10 @@ def test_whitenoise_serves_static_in_production_without_collectstatic(settings, 
         ("/static/reports/vendor/htmx.min.js", b"htmx"),
         ("/static/reports/vendor/alpine.min.js", b"Alpine"),
         ("/static/reports/img/favicon.svg", b"<svg"),
+        ("/static/reports/img/favicon.ico", b"\x00\x00\x01\x00"),
+        ("/static/reports/img/icon-192.png", b"\x89PNG"),
+        ("/static/reports/img/icon-512.png", b"\x89PNG"),
+        ("/static/reports/site.webmanifest", b"Mat-Hisobot"),
     ):
         resp = mw(rf.get(path))
         assert resp.status_code == 200
