@@ -172,8 +172,25 @@
 
       <!-- 1. Svod Jadval (Moddiy Hisobot — Tovar nomi bo'yicha) -->
       <div id="panel-svod" role="tabpanel" aria-labelledby="tab-svod" x-show="activeTab === 'svod'" class="overflow-x-auto">
-        <div class="px-4 py-2 bg-[#f8faf7] border-b border-[#dce2d9] text-[11px] text-[#5e6a61]">
-          Qoldiq va aylanma har bir <strong>Tovar nomi</strong> bo'yicha alohida hisoblangan (bir xil MXIK'dagi turli mahsulotlar aralashmaydi).
+        <div class="px-4 py-2.5 bg-[#f8faf7] border-b border-[#dce2d9] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5e6a61]">
+          <span>Qoldiq va aylanma har bir <strong>Tovar nomi</strong> bo'yicha <strong>Aqlli Filter</strong> bilan hisoblangan (turli model, brend, rang, o'lcham va tomonlar aralashmaydi).</span>
+          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Svod jadval filtri">
+            <a href="?tab=svod&q={{ search_q|urlencode }}&filter=all"
+              {% if svod_filter == 'all' %}aria-current="page"{% endif %}
+              class="px-2.5 py-1 rounded-md border font-semibold transition {% if svod_filter == 'all' %}bg-[#234c38] text-white border-[#234c38]{% else %}bg-white text-[#234c38] border-[#dce2d9] hover:bg-[#edf3ed]{% endif %}">
+              Barchasi ({{ svod_all_count }})
+            </a>
+            <a href="?tab=svod&q={{ search_q|urlencode }}&filter=shortage"
+              {% if svod_filter == 'shortage' %}aria-current="page"{% endif %}
+              class="px-2.5 py-1 rounded-md border font-semibold transition {% if svod_filter == 'shortage' %}bg-[#9c2d25] text-white border-[#9c2d25]{% else %}bg-white text-[#9c2d25] border-[#dce2d9] hover:bg-[#fbe8e5]{% endif %}">
+              Kirimsiz ({{ svod_shortage_count }})
+            </a>
+            <a href="?tab=svod&q={{ search_q|urlencode }}&filter=merged"
+              {% if svod_filter == 'merged' %}aria-current="page"{% endif %}
+              class="px-2.5 py-1 rounded-md border font-semibold transition {% if svod_filter == 'merged' %}bg-[#694600] text-white border-[#694600]{% else %}bg-white text-[#694600] border-[#dce2d9] hover:bg-[#f8eed5]{% endif %}">
+              Aqlli moslangan ({{ svod_merged_count }})
+            </a>
+          </div>
         </div>
         <table class="min-w-full text-xs text-left">
           <thead class="bg-[#edf3ec] text-[#17241d] uppercase">
@@ -193,7 +210,15 @@
             {% for item in items_page %}
               <tr class="odd:bg-white even:bg-[#f8faf7] hover:bg-[#edf3ec]/60 {% if item.farq_ortiqcha_soni > 0 %}!bg-[#fbe8e5]/50{% endif %}">
                 <td class="px-3 py-2.5 text-[#5e6a61] font-mono-num">{{ item.tovar_id|default:"-" }}</td>
-                <td class="px-3 py-2.5 font-semibold text-[#17241d]">{{ item.tovar_nomi_kirill }}</td>
+                <td class="px-3 py-2.5 font-semibold text-[#17241d]">
+                  <span>{{ item.tovar_nomi_kirill }}</span>
+                  {% if item.is_fuzzy_merged %}
+                    <span title="POS nuqta, birlik yoki 60-belgili qisqarish Aqlli Filter orqali aniq kirim tovariga moslangan"
+                      class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#f8eed5] text-[#694600] border border-[#e5d2a0] align-middle">
+                      Aqlli moslangan
+                    </span>
+                  {% endif %}
+                </td>
                 <td class="px-3 py-2.5 text-right font-mono-num">{{ item.ortacha_narx|floatformat:"0g" }}</td>
                 <td class="px-3 py-2.5 text-right font-mono-num">{{ item.bosh_qoldiq_soni|floatformat:"0g" }}</td>
                 <td class="px-3 py-2.5 text-right font-mono-num">{{ item.kirim_soni|floatformat:"0g" }}</td>
@@ -212,10 +237,10 @@
             <span>Sahifa {{ items_page.number }} / {{ items_page.paginator.num_pages }}</span>
             <div class="space-x-2">
               {% if items_page.has_previous %}
-                <a href="?tab=svod&q={{ search_q }}&page={{ items_page.previous_page_number }}" class="px-3 py-1 border border-[#dce2d9] rounded-lg text-[#234c38] font-semibold hover:bg-[#edf3ed]">&larr; Oldingi</a>
+                <a href="?tab=svod&q={{ search_q|urlencode }}&filter={{ svod_filter }}&page={{ items_page.previous_page_number }}" class="px-3 py-1 border border-[#dce2d9] rounded-lg text-[#234c38] font-semibold hover:bg-[#edf3ed]">&larr; Oldingi</a>
               {% endif %}
               {% if items_page.has_next %}
-                <a href="?tab=svod&q={{ search_q }}&page={{ items_page.next_page_number }}" class="px-3 py-1 border border-[#dce2d9] rounded-lg text-[#234c38] font-semibold hover:bg-[#edf3ed]">Keyingi &rarr;</a>
+                <a href="?tab=svod&q={{ search_q|urlencode }}&filter={{ svod_filter }}&page={{ items_page.next_page_number }}" class="px-3 py-1 border border-[#dce2d9] rounded-lg text-[#234c38] font-semibold hover:bg-[#edf3ed]">Keyingi &rarr;</a>
               {% endif %}
             </div>
           </div>
@@ -242,7 +267,15 @@
             {% for item in shortage_page %}
               <tr class="hover:bg-[#fbe8e5]/40">
                 <td class="px-3 py-2.5 text-[#5e6a61] font-mono-num">{{ item.tovar_id|default:"-" }}</td>
-                <td class="px-3 py-2.5 font-semibold text-[#17241d]">{{ item.tovar_nomi_kirill }}</td>
+                <td class="px-3 py-2.5 font-semibold text-[#17241d]">
+                  <span>{{ item.tovar_nomi_kirill }}</span>
+                  {% if item.is_fuzzy_merged %}
+                    <span title="POS nuqta, birlik yoki 60-belgili qisqarish Aqlli Filter orqali aniq kirim tovariga moslangan"
+                      class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#f8eed5] text-[#694600] border border-[#e5d2a0] align-middle">
+                      Aqlli moslangan
+                    </span>
+                  {% endif %}
+                </td>
                 <td class="px-3 py-2.5 text-right font-mono-num">{{ item.mavjud_soni|floatformat:"0g" }}</td>
                 <td class="px-3 py-2.5 text-right font-mono-num">{{ item.chiqim_soni|floatformat:"0g" }}</td>
                 <td class="px-3 py-2.5 text-right font-mono-num font-bold text-[#9c2d25]">{{ item.farq_ortiqcha_soni|floatformat:"0g" }}</td>

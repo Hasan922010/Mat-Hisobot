@@ -11,7 +11,7 @@ import numpy as np
 import openpyxl
 import pandas as pd
 
-from .fuzzy_matcher import deduplicate_names
+from .fuzzy_matcher import canonical_name_key, deduplicate_names
 from .marking_engine import audit_marking_record, parse_marking_codes
 from .transliterator import latin_to_cyrillic
 
@@ -726,10 +726,24 @@ def _finalize_svod_and_marking(
 
     combined = pd.concat(agg_chunks, ignore_index=True)
 
-    # Bir xil aniq nomga ega qatorlarda bo'sh bo'lmagan MXIK ni tarqatamiz
-    combined["tovar_id"] = combined.groupby("group_key")["tovar_id"].transform("max")
+    # 1-bosqich: Kanonik kalit bo'yicha bo'sh MXIK'li chiqim qatorlariga kirim MXIK'sini tarqatish
+    unique_cyr = combined["tovar_nomi_kirill"].unique()
+    canon_key_map = {n: (canonical_name_key(n) or n.lower()) for n in unique_cyr}
+    combined["_canon_key"] = combined["tovar_nomi_kirill"].map(canon_key_map)
+    old_tids = combined["tovar_id"].copy()
+    combined["tovar_id"] = combined.groupby("_canon_key")["tovar_id"].transform("max")
 
-    # RapidFuzz deduplikatsiya: har bir MXIK (yoki bo'sh MXIK) guruhi ichida >= 92% o'xshash nomlarni birlashtirish
+    # Bo'sh MXIK'dan kirim MXIK'siga ulangan qatorlarning markirovkasini ham ko'chiramiz
+    inherited_id_map: dict[str, tuple[str, str]] = {}
+    if has_marking_cols and marking_acc:
+        inherited_mask = (old_tids == "") & (combined["tovar_id"] != "")
+        for orig_name, new_tid in zip(
+            combined.loc[inherited_mask, "tovar_nomi_kirill"],
+            combined.loc[inherited_mask, "tovar_id"],
+        ):
+            inherited_id_map[orig_name.lower()] = (new_tid, orig_name)
+
+    # 2-3 bosqichlar: Har bir MXIK guruhida aqlli filtr (kanonik + 55+ belgili yagona prefix + qat'iy 1-imlo)
     fuzzy_merged_count = 0
     combined["is_fuzzy_merged"] = False
     no_id_name_map: dict[str, str] = {}
@@ -737,21 +751,29 @@ def _finalize_svod_and_marking(
     for tid_val, idxs in combined.groupby("tovar_id").groups.items():
         unique_names = combined.loc[idxs, "tovar_nomi_kirill"].unique().tolist()
         if 2 <= len(unique_names) <= 10_000:
-            name_map, merged_in_bucket = deduplicate_names(unique_names, threshold=92)
+            name_map, merged_in_bucket = deduplicate_names(
+                unique_names,
+                allow_prefix=(tid_val != ""),
+            )
             if merged_in_bucket:
                 fuzzy_merged_count += merged_in_bucket
-                mapped_names = combined.loc[idxs, "tovar_nomi_kirill"].map(name_map)
-                combined.loc[idxs, "is_fuzzy_merged"] = mapped_names != combined.loc[idxs, "tovar_nomi_kirill"]
+                orig_names = combined.loc[idxs, "tovar_nomi_kirill"]
+                mapped_names = orig_names.map(name_map)
+                combined.loc[idxs, "is_fuzzy_merged"] = mapped_names.str.lower() != orig_names.str.lower()
                 combined.loc[idxs, "tovar_nomi_kirill"] = mapped_names
                 combined.loc[idxs, "group_key"] = mapped_names.str.lower()
                 if tid_val == "":
                     no_id_name_map = {k.lower(): v for k, v in name_map.items()}
 
-    # Fuzzy birlashtirilgan (MXIK'siz) tovarlarning markirovka kodlarini ham kanonik kalitga yig'amiz
-    if has_marking_cols and marking_acc and no_id_name_map:
+    # Fuzzy/kanonik birlashtirilgan (MXIK'siz) tovarlarning markirovka kodlarini kanonik kalitga yig'amiz
+    if has_marking_cols and marking_acc and (no_id_name_map or inherited_id_map):
         merged_marking: dict[str, dict] = {}
         for old_key, m_data in marking_acc.items():
-            if not m_data["tovar_id"]:
+            target_tid = m_data["tovar_id"]
+            if not target_tid and old_key in inherited_id_map:
+                target_tid, canon_display = inherited_id_map[old_key]
+                new_key = target_tid
+            elif not target_tid:
                 canon_display = no_id_name_map.get(old_key, m_data["tovar_nomi_kirill"])
                 new_key = canon_display.lower()
             else:
@@ -760,7 +782,7 @@ def _finalize_svod_and_marking(
             target = merged_marking.setdefault(
                 new_key,
                 {
-                    "tovar_id": m_data["tovar_id"],
+                    "tovar_id": target_tid,
                     "tovar_nomi_kirill": canon_display,
                     "bosh": [],
                     "kirim": [],

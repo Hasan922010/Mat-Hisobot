@@ -32,6 +32,7 @@ def test_latin_to_cyrillic_digraphs():
     assert latin_to_cyrillic("O'zbekiston shakar choy") == "Ўзбекистон шакар чой"
     assert latin_to_cyrillic("G'isht yog'och yulduz yaxshi") == "Ғишт ёғоч юлдуз яхши"
     assert latin_to_cyrillic("Erkak tsirk") == "Эркак цирк"
+    assert latin_to_cyrillic("WINNER 10W40 Cobalt Eco") == "ВИННЕР 10В40 Собалт Эсо"
 
 
 def test_header_aliasing_uz_and_ru():
@@ -234,13 +235,76 @@ def test_fuzzy_matcher_merges_near_duplicates_and_keeps_distinct():
     assert mapping["Шакар оқ 1к"] == "Шакар оқ 1кг"
     assert mapping["Ёғ кунгабоқар 5л"] == "Ёғ кунгабоқар 5л"
 
-    # Turli o'lcham (165 vs 175) yoki turli tomon (ЛҲ vs РҲ) tovarlari aslo birlashmasligi kerak
-    strict_map, strict_merged = deduplicate_names(
-        ["Автошина 165/70Р13", "Автошина 175/70Р13", "Кобалт сиденя губка ЛҲ", "Кобалт сиденя губка РҲ"],
-        threshold=92,
-    )
+    # Turli o'lcham, tomon, brend, model, rang, oy, qutb yoki dvigatel tovarlari aslo birlashmasligi kerak
+    strict_names = [
+        "Автошина 165/70Р13",
+        "Автошина 175/70Р13",
+        "Кобалт сиденя губка ЛҲ",
+        "Кобалт сиденя губка РҲ",
+        "Головка блока цилиндров ВЕИСМО Дамас (Новый)",
+        "Головка блока цилиндров ВЕИСМО Матиз (Новый)",
+        "Аккумулятор АКСАЙ ДИН,50Л, ГТИН пу 00879317890433,АИК31064125817082650001",
+        "Аккумулятор РОСЧ ДИН,50Л, ГТИН пу 00879317890433,АИК31064125817082650001",
+        "Аккумулятор ЭРЕРА 86610Л,60Л, ГТИН пу 02026042417062,АИК31064125817082650002",
+        "Аккумулятор ЭРЕРА 86610Л,60Р. ГТИН пу 02026042417062,АИК31064125817082650002",
+        "Стиральная машина полуавтомат. Марка – ШИВАКИ. Модель – ТТ 80 П (Красный)",
+        "Стиральная машина полуавтомат. Марка – ШИВАКИ. Модель – ТТ 80 П (Синий)",
+        "Бытовая стиральная машина-автомат. Ст м/а Шиваки-ВФ70Л0505К (Белый)",
+        "Бытовая стиральная машина-автомат. Ст м/а Шиваки-ВФ70Л0505К (Серый)",
+        "Арендная плата терминалов ҲУМО ( 2026 йил май ой учун )",
+        "Арендная плата терминалов ҲУМО ( 2026 йил июн ой учун )",
+        "Арендная плата терминалов ҲУМО ( 2026 йил июл ой учун )",
+        "Насос водяной ҲАНСОЛ Нексия (Новый)",
+        "Насос водяной ҲАНСОЛ Нексия Донс (Новый)",
+        "Насос водяной ҲАНСОЛ Нексия Сонс (Новый)",
+        "355 Стиральная машина полавтомат АВАНГАРД Модель АТГ72-708",
+        "355 Стиральная машина полавтомат АВАНГАРД Модель АТГ72-708Р",
+    ]
+    strict_map, strict_merged = deduplicate_names(strict_names)
     assert strict_merged == 0
-    assert len(set(strict_map.values())) == 4
+    assert len(set(strict_map.values())) == len(strict_names)
+
+    # POS nuqta olib tashlash, birlik/holat qo'shimchalari, 55+ yagona kesish va 1-imlo xatosi to'g'ri birlashishi kerak
+    smart_map, smart_merged = deduplicate_names([
+        "Сцепление в сборе ВАЛЕО НЕХИА ДОҲС 1.6 ДВК-018 22-2-26",
+        "Сцепление в сборе ВАЛЕО НЕХИА ДОҲС 16 ДВК-018 22-2-26",
+        "Амортизатор передний левый ГАС КЙБ Эхсел-Г ЛАСЕТТИ 339030 4-3-25",
+        "Амортизатор передний левый ГАС КЙБ Эхсел-Г ЛАСЕТТИ 339030 4-3-",
+        "Автошина КОРНЕТ 175/70Р12",
+        "Автошина корент 175/70р12 (дона)",
+        # Noaniq 60-belgili prefix (2+ nomga mos keladi) birlashmasligi kerak!
+        "Прибор газоэлектрический бытовой для приготовления пищи Марка - Шиваки 6302 Белый",
+        "Прибор газоэлектрический бытовой для приготовления пищи Марка - Шиваки 6302 Серый",
+        "Прибор газоэлектрический бытовой для приготовления пищи Марка",
+    ])
+    assert smart_merged == 3
+    assert smart_map["Сцепление в сборе ВАЛЕО НЕХИА ДОҲС 16 ДВК-018 22-2-26"] == "Сцепление в сборе ВАЛЕО НЕХИА ДОҲС 1.6 ДВК-018 22-2-26"
+    assert smart_map["Амортизатор передний левый ГАС КЙБ Эхсел-Г ЛАСЕТТИ 339030 4-3-"] == "Амортизатор передний левый ГАС КЙБ Эхсел-Г ЛАСЕТТИ 339030 4-3-25"
+    assert smart_map["Автошина корент 175/70р12 (дона)"] == "Автошина КОРНЕТ 175/70Р12"
+    assert smart_map["Прибор газоэлектрический бытовой для приготовления пищи Марка"] == "Прибор газоэлектрический бытовой для приготовления пищи Марка"
+
+
+def test_empty_mxik_chiqim_with_unit_suffix_inherits_kirim_mxik(tmp_path):
+    """Chiqimda MXIK bo'sh va oxirida 'шт' bo'lsa ham aniq kirim tovari bilan birlashib MXIK ni meros olishi kerak."""
+    kirim_path = tmp_path / "k_unit.csv"
+    chiqim_path = tmp_path / "c_unit.csv"
+    pd.DataFrame([
+        {"MXIK": "08415001007010012", "Tovar": "322 Кондиционеры ПРЕМИЕР модель PRMCN-12SDNA2C", "Soni": "19", "Summa": "38000000"},
+    ]).to_csv(kirim_path, index=False)
+    pd.DataFrame([
+        {"MXIK": "", "Tovar": "322 Кондиционеры ПРЕМИЕР модель PRMCN-12SDNA2C шт", "Soni": "19", "Summa": "41009464"},
+    ]).to_csv(chiqim_path, index=False)
+
+    res = process_separate_files(kirim_path, chiqim_path)
+    assert len(res["items"]) == 1
+    it = res["items"][0]
+    assert it["tovar_id"] == "08415001007010012"
+    assert it["kirim_soni"] == Decimal("19.000")
+    assert it["chiqim_soni"] == Decimal("19.000")
+    assert it["farq_qoldiq_soni"] == Decimal("0.000")
+    assert it["farq_ortiqcha_soni"] == Decimal("0.000")
+    assert it["is_fuzzy_merged"] is True
+    assert res["total_shortage_amount"] == Decimal("0.00")
 
 
 def test_fuzzy_merged_items_preserve_and_merge_marking_codes(tmp_path):
