@@ -1,0 +1,47 @@
+name: Deploy Mat-Hisobot
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-mat-hisobot
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.SERVER_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "${{ secrets.SERVER_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Sync project files to /opt/mat-hisobot
+        run: |
+          rsync -az --delete \
+            --exclude='.git' \
+            --exclude='.env' \
+            --exclude='finalize-https.sh' \
+            --exclude='media/' \
+            --exclude='staticfiles/' \
+            --exclude='.venv' \
+            --exclude='.pgdata' \
+            --exclude='node_modules/' \
+            --exclude='netlify/' \
+            --exclude='web/' \
+            --exclude='public/' \
+            --exclude='db/' \
+            --exclude='scripts/' \
+            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes" \
+            ./ "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}:/opt/mat-hisobot/"
+
+      - name: Rebuild and restart Mat-Hisobot containers
+        run: |
+          ssh -i ~/.ssh/deploy_key "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}" \
+            "cd /opt/mat-hisobot && docker compose up -d --build && docker image prune -f"
