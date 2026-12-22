@@ -16,9 +16,10 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 from django_q.tasks import async_task
 
-from .models import Company, ReportBatch
+from .models import Company, CompanyMembership, ReportBatch
 from .services.audit_engine import aggregate_by_mxik, check_files_compatibility, map_headers, read_file_preview
-from .services.excel_builder import build_report_workbook
+from .services.excel_builder import LARGE_EXPORT_THRESHOLD, build_report_workbook
+from .team_views import can_delete_batch, can_edit_batch
 from .validators import validate_uploaded_file
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,10 @@ def _get_user_batch(request, pk: int) -> ReportBatch:
     qs = ReportBatch.objects.select_related("company")
     if request.user.is_superuser:
         return get_object_or_404(qs, pk=pk)
-    return get_object_or_404(qs, pk=pk, created_by=request.user)
+    return get_object_or_404(
+        qs.filter(Q(created_by=request.user) | Q(company__memberships__user=request.user)).distinct(),
+        pk=pk,
+    )
 
 
 def _extract_col_map(post_data, prefix: str) -> dict[str, str]:
@@ -87,6 +91,17 @@ def preview_file(request):
     headers = preview["headers"]
     vat_payer = request.POST.get("vat_payer", "").lower() in ("1", "true", "on", "yes")
     detected = map_headers(headers, vat_payer=vat_payer)
+
+    # Korxona uchun saqlangan ustun shablonini (preset) qo'llash
+    stir = request.POST.get("stir", "").strip()
+    if stir:
+        comp = Company.objects.filter(stir=stir).only("saved_column_config").first()
+        saved_role_map = (comp.saved_column_config or {}).get(role, {}) if comp else {}
+        headers_set = set(headers)
+        for canonical, col_name in saved_role_map.items():
+            if col_name in headers_set:
+                detected[canonical] = col_name
+
     if role == "bosh":
         soni_default = detected.get("bosh_qoldiq_soni") or detected.get("quantity") or detected.get("kirim_soni", "")
         markirovka_default = detected.get("bosh_markirovka") or detected.get("markirovka", "")
@@ -177,118 +192,148 @@ def check_compatibility(request):
     return render(request, "reports/partials/compatibility_result.html", {"result": result})
 
 
+def _handle_batch_upload(request):
+    """Dashboard POST so'rovini tekshiradi va yangi hisobot partiyasini navbatga qo'yadi."""
+    company_name = request.POST.get("company_name", "").strip()
+    stir = request.POST.get("stir", "").strip()
+    year_raw = request.POST.get("year", "").strip()
+    period_label = request.POST.get("period_label", "Yillik").strip() or "Yillik"
+
+    bosh_file = request.FILES.get("bosh_file")
+    kirim_file = request.FILES.get("kirim_file")
+    chiqim_file = request.FILES.get("chiqim_file")
+    legacy_file = request.FILES.get("file")
+    vat_payer = request.POST.get("vat_payer", "").lower() in ("1", "true", "on", "yes")
+
+    if not company_name or not stir or not year_raw.isdigit():
+        messages.error(request, "Korxona nomi, STIR va yilni to'g'ri kiriting.")
+        return redirect("reports:dashboard")
+
+    if legacy_file and not (bosh_file or kirim_file or chiqim_file):
+        try:
+            validate_uploaded_file(legacy_file)
+        except ValidationError as exc:
+            messages.error(request, exc.message)
+            return redirect("reports:dashboard")
+        bosh_col_map = {}
+        kirim_col_map = {}
+        chiqim_col_map = {}
+        bosh_sheet = None
+        kirim_sheet = None
+        chiqim_sheet = None
+    else:
+        if not kirim_file or not chiqim_file:
+            messages.error(request, "Alohida Kirim va Chiqim hujjatlarining ikkalasini ham tanlang.")
+            return redirect("reports:dashboard")
+        try:
+            if bosh_file:
+                validate_uploaded_file(bosh_file)
+            validate_uploaded_file(kirim_file)
+            validate_uploaded_file(chiqim_file)
+        except ValidationError as exc:
+            messages.error(request, exc.message)
+            return redirect("reports:dashboard")
+
+        bosh_col_map = _extract_col_map(request.POST, "bosh") if bosh_file else {}
+        kirim_col_map = _extract_col_map(request.POST, "kirim")
+        chiqim_col_map = _extract_col_map(request.POST, "chiqim")
+        bosh_sheet = request.POST.get("bosh_sheet", "").strip() or None
+        kirim_sheet = request.POST.get("kirim_sheet", "").strip() or None
+        chiqim_sheet = request.POST.get("chiqim_sheet", "").strip() or None
+        compat = check_files_compatibility(
+            kirim_file,
+            chiqim_file,
+            kirim_col_map=kirim_col_map,
+            chiqim_col_map=chiqim_col_map,
+            kirim_sheet=kirim_sheet,
+            chiqim_sheet=chiqim_sheet,
+            bosh_file=bosh_file,
+            bosh_col_map=bosh_col_map,
+            bosh_sheet=bosh_sheet,
+            vat_payer=vat_payer,
+        )
+        if not compat["compatible"]:
+            for err in compat["errors"]:
+                messages.error(request, err)
+            return redirect("reports:dashboard")
+
+    company, created = Company.objects.get_or_create(
+        stir=stir,
+        defaults={"name": company_name},
+    )
+    if not created and company.name != company_name:
+        if request.user.is_superuser or not company.batches.exclude(created_by=request.user).exists():
+            company.name = company_name
+            company.save(update_fields=["name"])
+
+    CompanyMembership.objects.get_or_create(
+        user=request.user,
+        company=company,
+        defaults={"role": "OWNER"},
+    )
+
+    col_config = {
+        "bosh": bosh_col_map,
+        "kirim": kirim_col_map,
+        "chiqim": chiqim_col_map,
+        "bosh_sheet": bosh_sheet,
+        "kirim_sheet": kirim_sheet,
+        "chiqim_sheet": chiqim_sheet,
+        "vat_payer": vat_payer,
+    }
+    if kirim_col_map or chiqim_col_map or bosh_col_map:
+        company.saved_column_config = col_config
+        company.save(update_fields=["saved_column_config"])
+
+    previous_batch = None
+    prev_id = request.POST.get("previous_batch_id", "").strip()
+    if not bosh_file and prev_id.isdigit():
+        prev_qs = ReportBatch.objects.filter(pk=int(prev_id), status="COMPLETED")
+        if not request.user.is_superuser:
+            prev_qs = prev_qs.filter(Q(created_by=request.user) | Q(company__memberships__user=request.user))
+        previous_batch = prev_qs.first()
+
+    batch = ReportBatch.objects.create(
+        company=company,
+        previous_batch=previous_batch,
+        created_by=request.user,
+        year=int(year_raw),
+        period_label=period_label,
+        uploaded_file=legacy_file,
+        bosh_file=bosh_file,
+        kirim_file=kirim_file,
+        chiqim_file=chiqim_file,
+        column_config=col_config,
+        status="PENDING",
+        progress_percent=0,
+    )
+    async_task("reports.tasks.process_report_batch", batch.id)
+    return redirect("reports:batch_detail", pk=batch.pk)
+
+
 @login_required
 def dashboard(request):
     if request.method == "POST":
-        company_name = request.POST.get("company_name", "").strip()
-        stir = request.POST.get("stir", "").strip()
-        year_raw = request.POST.get("year", "").strip()
-        period_label = request.POST.get("period_label", "Yillik").strip() or "Yillik"
-
-        bosh_file = request.FILES.get("bosh_file")
-        kirim_file = request.FILES.get("kirim_file")
-        chiqim_file = request.FILES.get("chiqim_file")
-        legacy_file = request.FILES.get("file")
-        vat_payer = request.POST.get("vat_payer", "").lower() in ("1", "true", "on", "yes")
-
-        if not company_name or not stir or not year_raw.isdigit():
-            messages.error(request, "Korxona nomi, STIR va yilni to'g'ri kiriting.")
-            return redirect("reports:dashboard")
-
-        if legacy_file and not (bosh_file or kirim_file or chiqim_file):
-            try:
-                validate_uploaded_file(legacy_file)
-            except ValidationError as exc:
-                messages.error(request, exc.message)
-                return redirect("reports:dashboard")
-            bosh_col_map = {}
-            kirim_col_map = {}
-            chiqim_col_map = {}
-            bosh_sheet = None
-            kirim_sheet = None
-            chiqim_sheet = None
-        else:
-            if not kirim_file or not chiqim_file:
-                messages.error(request, "Alohida Kirim va Chiqim hujjatlarining ikkalasini ham tanlang.")
-                return redirect("reports:dashboard")
-            try:
-                if bosh_file:
-                    validate_uploaded_file(bosh_file)
-                validate_uploaded_file(kirim_file)
-                validate_uploaded_file(chiqim_file)
-            except ValidationError as exc:
-                messages.error(request, exc.message)
-                return redirect("reports:dashboard")
-
-            bosh_col_map = _extract_col_map(request.POST, "bosh") if bosh_file else {}
-            kirim_col_map = _extract_col_map(request.POST, "kirim")
-            chiqim_col_map = _extract_col_map(request.POST, "chiqim")
-            bosh_sheet = request.POST.get("bosh_sheet", "").strip() or None
-            kirim_sheet = request.POST.get("kirim_sheet", "").strip() or None
-            chiqim_sheet = request.POST.get("chiqim_sheet", "").strip() or None
-            compat = check_files_compatibility(
-                kirim_file,
-                chiqim_file,
-                kirim_col_map=kirim_col_map,
-                chiqim_col_map=chiqim_col_map,
-                kirim_sheet=kirim_sheet,
-                chiqim_sheet=chiqim_sheet,
-                bosh_file=bosh_file,
-                bosh_col_map=bosh_col_map,
-                bosh_sheet=bosh_sheet,
-                vat_payer=vat_payer,
-            )
-            if not compat["compatible"]:
-                for err in compat["errors"]:
-                    messages.error(request, err)
-                return redirect("reports:dashboard")
-
-        company, created = Company.objects.get_or_create(
-            stir=stir,
-            defaults={"name": company_name},
-        )
-        if not created and company.name != company_name:
-            if request.user.is_superuser or not company.batches.exclude(created_by=request.user).exists():
-                company.name = company_name
-                company.save(update_fields=["name"])
-
-        batch = ReportBatch.objects.create(
-            company=company,
-            created_by=request.user,
-            year=int(year_raw),
-            period_label=period_label,
-            uploaded_file=legacy_file,
-            bosh_file=bosh_file,
-            kirim_file=kirim_file,
-            chiqim_file=chiqim_file,
-            column_config={
-                "bosh": bosh_col_map,
-                "kirim": kirim_col_map,
-                "chiqim": chiqim_col_map,
-                "bosh_sheet": bosh_sheet,
-                "kirim_sheet": kirim_sheet,
-                "chiqim_sheet": chiqim_sheet,
-                "vat_payer": vat_payer,
-            },
-            status="PENDING",
-            progress_percent=0,
-        )
-        async_task("reports.tasks.process_report_batch", batch.id)
-        return redirect("reports:batch_detail", pk=batch.pk)
+        return _handle_batch_upload(request)
 
     selected_stir = request.GET.get("stir", "").strip()
     batches_qs = ReportBatch.objects.select_related("company").all()
     if request.user.is_superuser:
         companies_qs = Company.objects.all()
     else:
-        batches_qs = batches_qs.filter(created_by=request.user)
-        companies_qs = Company.objects.filter(batches__created_by=request.user).distinct()
+        batches_qs = batches_qs.filter(
+            Q(created_by=request.user) | Q(company__memberships__user=request.user)
+        ).distinct()
+        companies_qs = Company.objects.filter(
+            Q(batches__created_by=request.user) | Q(memberships__user=request.user)
+        ).distinct()
 
     if selected_stir:
         batches_qs = batches_qs.filter(company__stir=selected_stir)
 
     companies = companies_qs[:50]
     batches = batches_qs[:50]
+    completed_batches = list(batches_qs.filter(status="COMPLETED")[:30])
 
     # Davrlararo solishtirish: faqat foydalanuvchiga ruxsat berilgan yakunlangan hisobotlar
     comparison_batches = []
@@ -303,6 +348,7 @@ def dashboard(request):
         {
             "companies": companies,
             "batches": batches,
+            "completed_batches": completed_batches,
             "selected_stir": selected_stir,
             "comparison_batches": comparison_batches,
         },
@@ -337,8 +383,20 @@ def batch_detail(request, pk: int):
     elif svod_filter == "review":
         items_qs = items_qs.filter(needs_review=True)
 
-    # Kirimsiz sotuvlar MXIK kesimida (Excel Kirimsiz_Sotuv_Tahlili va KPI bilan 100% mos)
-    shortage_list = [g for g in aggregate_by_mxik(all_items_qs) if g["farq_ortiqcha_soni"] > 0]
+    # Kirimsiz sotuvlar MXIK kesimida (Excel Kirimsiz_Sotuv_Tahlili va KPI bilan 100% mos, zero-OOM values iterator)
+    mxik_rows_iter = all_items_qs.values(
+        "tovar_id",
+        "tovar_nomi_kirill",
+        "birligi",
+        "bosh_qoldiq_soni",
+        "bosh_qoldiq_summa",
+        "kirim_soni",
+        "kirim_summa",
+        "chiqim_soni",
+        "chiqim_summa",
+        "ortacha_narx",
+    ).iterator(chunk_size=5000)
+    shortage_list = [g for g in aggregate_by_mxik(mxik_rows_iter) if g["farq_ortiqcha_soni"] > 0]
     if search_q:
         sq = search_q.lower()
         shortage_list = [
@@ -361,7 +419,21 @@ def batch_detail(request, pk: int):
     shortage_page = Paginator(shortage_list, 50).get_page(request.GET.get("s_page"))
     marking_page = Paginator(marking_qs, 50).get_page(request.GET.get("m_page"))
     discrepancy_page = Paginator(discrepancy_qs, 50).get_page(request.GET.get("d_page"))
-    total_ending_asset = batch.items.aggregate(s=Sum("farq_qoldiq_summa"))["s"] or Decimal("0.00")
+    agg = batch.items.aggregate(
+        ending_asset=Sum("farq_qoldiq_summa"),
+        total_kirim=Sum("kirim_summa"),
+        total_chiqim=Sum("chiqim_summa"),
+    )
+    total_ending_asset = agg["ending_asset"] or Decimal("0.00")
+    total_kirim_summa = agg["total_kirim"] or Decimal("0.00")
+    total_chiqim_summa = agg["total_chiqim"] or Decimal("0.00")
+    chart_max = max(total_kirim_summa, total_chiqim_summa, total_ending_asset, batch.total_shortage_amount, Decimal("1"))
+    chart_bars = [
+        {"label": "Kirim", "value": total_kirim_summa, "pct": int((total_kirim_summa / chart_max) * 100), "color": "#234c38"},
+        {"label": "Chiqim (Tannarx)", "value": total_chiqim_summa, "pct": int((total_chiqim_summa / chart_max) * 100), "color": "#3b6e52"},
+        {"label": "Ombor Qoldig'i", "value": total_ending_asset, "pct": int((total_ending_asset / chart_max) * 100), "color": "#649772"},
+        {"label": "Kirimsiz Sotuv", "value": batch.total_shortage_amount, "pct": int((batch.total_shortage_amount / chart_max) * 100), "color": "#9c2d25"},
+    ]
 
     return render(
         request,
@@ -385,6 +457,9 @@ def batch_detail(request, pk: int):
             "marking_count": marking_qs.count(),
             "discrepancy_count": discrepancy_qs.count(),
             "total_ending_asset": total_ending_asset,
+            "chart_bars": chart_bars,
+            "can_edit": can_edit_batch(request.user, batch),
+            "can_delete": can_delete_batch(request.user, batch),
         },
     )
 
@@ -415,6 +490,7 @@ def export_excel(request, pk: int):
             period_label=batch.period_label,
             output_file=spooled,
             reconciliation=batch.reconciliation_report or None,
+            use_write_only=batch.total_items_count > LARGE_EXPORT_THRESHOLD,
         )
     except Exception:
         spooled.close()
@@ -432,6 +508,9 @@ def export_excel(request, pk: int):
 @require_POST
 def delete_batch(request, pk: int):
     batch = _get_user_batch(request, pk)
+    if not can_delete_batch(request.user, batch):
+        messages.error(request, "Faqat korxona egasi hisobotni o'chira oladi.")
+        return redirect("reports:batch_detail", pk=batch.pk)
     label = f"{batch.company.name} ({batch.year})"
     for f in (batch.uploaded_file, batch.bosh_file, batch.kirim_file, batch.chiqim_file):
         if f and f.name:

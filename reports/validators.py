@@ -4,7 +4,7 @@ from pathlib import Path
 
 from django.core.exceptions import ValidationError
 
-ALLOWED_EXTENSIONS = {".xlsx", ".xls", ".csv"}
+ALLOWED_EXTENSIONS = {".xlsx", ".xls", ".csv", ".json"}
 MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024  # 100 MB
 
 
@@ -15,7 +15,7 @@ def validate_uploaded_file(uploaded_file) -> None:
     ext = Path(uploaded_file.name).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise ValidationError(
-            f"Noto'g'ri fayl formati ({ext}). Faqat .xlsx, .xls yoki .csv yuklang."
+            f"Noto'g'ri fayl formati ({ext}). Faqat .xlsx, .xls, .csv yoki EHF .json yuklang."
         )
 
     if uploaded_file.size <= 0:
@@ -32,3 +32,7 @@ def validate_uploaded_file(uploaded_file) -> None:
         raise ValidationError("Fayl haqiqiy .xlsx (ZIP/OOXML) formatida emas.")
     if ext == ".xls" and not header.startswith(b"\xd0\xcf\x11\xe0"):
         raise ValidationError("Fayl haqiqiy .xls (BIFF) formatida emas.")
+    if ext == ".json":
+        stripped = header.lstrip(b"\xef\xbb\xbf \t\r\n")
+        if not stripped or stripped[:1] not in (b"{", b"["):
+            raise ValidationError("Fayl haqiqiy JSON (EHF) formatida emas.")

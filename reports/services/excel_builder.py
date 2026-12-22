@@ -9,7 +9,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from .audit_engine import aggregate_by_mxik
+from .accounting import aggregate_by_mxik
 
 _THIN_SIDE = Side(border_style="thin", color="CBD5E1")
 _BORDER_THIN = Border(left=_THIN_SIDE, right=_THIN_SIDE, top=_THIN_SIDE, bottom=_THIN_SIDE)
@@ -66,33 +66,16 @@ def _style_header_rows(ws, rows: tuple[int, ...], max_col: int, fill_top, fill_s
             cell.border = _BORDER_THIN
 
 
-def build_report_workbook(
+def _write_moddiy_sheet(
+    ws_mh,
     company_name: str,
     company_stir: str,
     year: int,
+    period_label: str,
     items: Iterable,
-    marking_records: Iterable,
-    period_label: str = "Yillik",
-    output_file=None,
-    reconciliation: dict | None = None,
-):
-    """
-    Shablonga mos ko'p varaqli .xlsx hisobot yaratadi:
-      1. Moddiy_Hisobot (11 ustun, emerald sarlavha)
-      2. MXIK_Jamlama (13 ustun, MXIK bo'yicha jamlama)
-      3. Kirimsiz_Sotuv_Tahlili (Kirimsiz sotuvlar tahlili)
-      4. Markirovka_Materiallar
-      5. Markirovka_Kamchiliklari
-    """
-    # shortcut: standard openpyxl Workbook holds cells in RAM; move to WriteOnlyWorksheet or async file export if batches exceed ~100k rows
-    wb = openpyxl.Workbook()
-
-    # =========================================================================
-    # 1-VARAQ: Moddiy_Hisobot (Shablon asosida)
-    # =========================================================================
-    ws_mh = wb.active
+) -> list[dict]:
+    """1-varaq: Moddiy_Hisobot (11 ustun, emerald sarlavha). Yig'ilgan qatorlarni qaytaradi."""
     ws_mh.title = "Moddiy_Hisobot"
-
     ws_mh["A1"] = f"Moddiy Hisobot - {company_name}"
     ws_mh["A1"].font = _FONT_MAIN_TITLE
     ws_mh["A2"] = f"Davr: {year} ({period_label}) | STIR: {company_stir}"
@@ -215,9 +198,18 @@ def build_report_workbook(
     for idx, w in enumerate([52, 12, 14, 18, 14, 18, 14, 18, 16, 14, 18], start=1):
         ws_mh.column_dimensions[get_column_letter(idx)].width = w
 
-    # =========================================================================
-    # 2-VARAQ: MXIK_Jamlama (Shablon asosida)
-    # =========================================================================
+    return collected_items
+
+
+def _write_mxik_sheet(
+    wb,
+    company_name: str,
+    company_stir: str,
+    year: int,
+    period_label: str,
+    mxik_summary: list[dict],
+) -> None:
+    """2-varaq: MXIK_Jamlama (13 ustun, MXIK bo'yicha jamlama)."""
     ws_mx = wb.create_sheet("MXIK_Jamlama")
     ws_mx["A1"] = f"MXIK (IKPU) bo'yicha Tovar va Moddiy Qoldiqlar Jamlamasi - {company_name}"
     ws_mx["A1"].font = _FONT_MAIN_TITLE
@@ -247,8 +239,6 @@ def build_report_workbook(
 
     _style_header_rows(ws_mx, (4, 5), 13, _FILL_EMERALD, _FILL_EMERALD_SUB)
 
-    # Yagona Decimal manba: MXIK_Jamlama va Kirimsiz_Sotuv_Tahlili uchun bir marta hisoblanadi
-    mxik_summary = aggregate_by_mxik(collected_items)
     r_mx = 6
     for idx_num, grp in enumerate(mxik_summary, start=1):
         vals = [
@@ -301,9 +291,15 @@ def build_report_workbook(
     for idx, w in enumerate([6, 22, 38, 10, 18, 16, 20, 16, 20, 16, 20, 16, 22], start=1):
         ws_mx.column_dimensions[get_column_letter(idx)].width = w
 
-    # =========================================================================
-    # 3-VARAQ: Kirimsiz_Sotuv_Tahlili
-    # =========================================================================
+
+def _write_shortage_sheet(
+    wb,
+    company_name: str,
+    company_stir: str,
+    year: int,
+    mxik_summary: list[dict],
+) -> None:
+    """3-varaq: Kirimsiz_Sotuv_Tahlili (MXIK bo'yicha jamlangan; MXIK bo'sh bo'lsa Tovar nomi bo'yicha)."""
     ws1 = wb.create_sheet("Kirimsiz_Sotuv_Tahlili")
     ws1.merge_cells("A1:M1")
     ws1["A1"] = (
@@ -332,7 +328,6 @@ def build_report_workbook(
 
     _style_header_rows(ws1, (2, 3), 13, _FILL_HEADER_BLUE, _FILL_SUBHEADER)
 
-    # 3-VARAQ: Kirimsiz_Sotuv_Tahlili (MXIK bo'yicha jamlangan; MXIK bo'sh bo'lsa Tovar nomi bo'yicha)
     shortage_items = [
         {
             "tovar_id": g["tovar_id"],
@@ -348,23 +343,16 @@ def build_report_workbook(
 
     row_num = 4
     for item in shortage_items:
-        mxik = item["tovar_id"]
-        name = item["tovar_nomi_kirill"]
-        bosh = item["bosh_qoldiq_soni"]
-        kirim = item["kirim_soni"]
-        chiqim = item["chiqim_soni"]
-        narx = item["ortacha_narx"]
-
         row_values = [
-            _safe_cell_text(mxik),
-            _safe_cell_text(name),
-            bosh,
+            _safe_cell_text(item["tovar_id"]),
+            _safe_cell_text(item["tovar_nomi_kirill"]),
+            item["bosh_qoldiq_soni"],
             f"=C{row_num}*I{row_num}",
-            kirim,
+            item["kirim_soni"],
             f"=E{row_num}*I{row_num}",
-            chiqim,
+            item["chiqim_soni"],
             f"=G{row_num}*I{row_num}",
-            narx,
+            item["ortacha_narx"],
             f"=MAX(C{row_num}+E{row_num}-G{row_num}, 0)",
             f"=J{row_num}*I{row_num}",
             f"=MAX(G{row_num}-(C{row_num}+E{row_num}), 0)",
@@ -401,9 +389,9 @@ def build_report_workbook(
     for idx, w in enumerate([20, 42, 12, 16, 12, 16, 12, 16, 18, 12, 16, 12, 16], start=1):
         ws1.column_dimensions[get_column_letter(idx)].width = w
 
-    # =========================================================================
-    # 4-VARAQ: Markirovka_Materiallar
-    # =========================================================================
+
+def _write_marking_sheets(wb, marking_records: Iterable) -> None:
+    """4-varaq (Markirovka_Materiallar) va 5-varaq (Markirovka_Kamchiliklari)."""
     ws2 = wb.create_sheet("Markirovka_Materiallar")
     headers_2 = [
         "MXIK / Tovar ID",
@@ -450,9 +438,6 @@ def build_report_workbook(
     for idx in range(1, len(headers_2) + 1):
         ws2.column_dimensions[get_column_letter(idx)].width = 24 if idx in (2, 4, 7, 10, 12) else 16
 
-    # =========================================================================
-    # 5-VARAQ: Markirovka_Kamchiliklari
-    # =========================================================================
     ws3 = wb.create_sheet("Markirovka_Kamchiliklari")
     headers_3 = [
         "MXIK / Tovar ID",
@@ -492,53 +477,207 @@ def build_report_workbook(
     for idx in range(1, len(headers_3) + 1):
         ws3.column_dimensions[get_column_letter(idx)].width = 36 if idx in (2, 9, 10) else 16
 
-    # =========================================================================
-    # 6-VARAQ (ixtiyoriy): Nazorat_Tekshiruvi (Reconciliation)
-    # =========================================================================
+
+def _write_reconciliation_sheet(wb, company_name: str, reconciliation: dict) -> None:
+    """6-varaq (ixtiyoriy): Nazorat_Tekshiruvi (Reconciliation)."""
+    ws_rec = wb.create_sheet("Nazorat_Tekshiruvi")
+    ws_rec["A1"] = f"Avtomatik Nazorat va Solishtirish (Reconciliation) - {company_name}"
+    ws_rec["A1"].font = _FONT_MAIN_TITLE
+    ws_rec["A2"] = f"Holat: {reconciliation.get('status', '')} | Chegara: < {reconciliation.get('tolerance', '0.01')} so'm"
+    ws_rec["A2"].font = _FONT_BOLD
+
+    rec_headers = ["Ko'rsatkich", "Raw Excel", "Import (Ledger)", "Hisobot", "Tafovut"]
+    ws_rec.append([])
+    ws_rec.append(rec_headers)
+    _style_header_rows(ws_rec, (4,), len(rec_headers), _FILL_EMERALD, _FILL_EMERALD_SUB)
+
+    t = reconciliation["totals"]
+    rec_rows = [
+        ("Boshlang'ich qoldiq summasi", t.get("raw_bosh_summa", "0.00"), t.get("imported_bosh_summa", "0.00"), t.get("report_bosh_summa", "0.00"), t.get("bosh_diff", "0.00")),
+        ("Kirim summasi", t.get("raw_kirim_summa", "0.00"), t.get("imported_kirim_summa", "0.00"), t.get("report_kirim_summa", "0.00"), t.get("kirim_diff", "0.00")),
+        ("Chiqim miqdori", t.get("raw_chiqim_qty", "0.000"), t.get("imported_chiqim_qty", "0.000"), t.get("report_chiqim_qty", "0.000"), t.get("chiqim_qty_diff", "0.000")),
+        ("Chiqim (Sotuv tushumi vs Tannarx = Yalpi foyda)", t.get("raw_chiqim_summa", "0.00"), t.get("raw_chiqim_summa", "0.00"), t.get("report_chiqim_summa", "0.00"), t.get("gross_margin", "0.00")),
+        ("Balans tenglamasi farqi", "-", "-", "-", t.get("balance_diff", "0.00")),
+    ]
+    for r_i, row_data in enumerate(rec_rows, start=5):
+        for c_i, val in enumerate(row_data, start=1):
+            c = ws_rec.cell(row=r_i, column=c_i, value=_safe_cell_text(val))
+            c.font = _FONT_REGULAR
+            c.border = _BORDER_THIN
+            c.alignment = _ALIGN_LEFT if c_i == 1 else _ALIGN_RIGHT
+
+    iss = reconciliation.get("issues", {})
+    ws_rec.cell(row=11, column=1, value="Muammolar xulosasi").font = _FONT_BOLD
+    for offset, (lbl, cnt) in enumerate(
+        (
+            ("Xaritaga biriktirilmagan / MXIK yo'q (Unmapped)", iss.get("unmapped_count", 0)),
+            ("Dublikat qatorlar", iss.get("duplicate_count", 0)),
+            ("Sana oralig'idan tashqari", iss.get("out_of_period_count", 0)),
+            ("Format / manfiy qiymat xatolari", iss.get("format_error_count", 0)),
+            ("Yaxlitlash / QQS tafovutlari", iss.get("rounding_vat_count", 0)),
+        ),
+        start=12,
+    ):
+        ws_rec.cell(row=offset, column=1, value=lbl).border = _BORDER_THIN
+        ws_rec.cell(row=offset, column=2, value=int(cnt)).border = _BORDER_THIN
+
+    for idx, w in enumerate([44, 20, 20, 20, 18], start=1):
+        ws_rec.column_dimensions[get_column_letter(idx)].width = w
+
+
+LARGE_EXPORT_THRESHOLD = 10_000
+
+
+def _build_large_workbook(
+    company_name: str,
+    company_stir: str,
+    year: int,
+    items: Iterable,
+    marking_records: Iterable,
+    period_label: str = "Yillik",
+    output_file=None,
+    reconciliation: dict | None = None,
+):
+    """10 000+ qatorli yirik hisobotlar uchun xotira-tejamkor (write_only=True) streaming eksport."""
+    wb = openpyxl.Workbook(write_only=True)
+
+    ws_mh = wb.create_sheet("Moddiy_Hisobot")
+    ws_mh.append([f"Moddiy Hisobot - {company_name}"])
+    ws_mh.append([f"Davr: {year} ({period_label}) | STIR: {company_stir}"])
+    ws_mh.append([
+        "Mahsulot nomi", "Birlik", "Bosh. miqdor", "Bosh. summa",
+        "Kirim miqdor", "Kirim summa", "Chiqim miqdor", "Chiqim summa",
+        "O'rtacha narx", "Oxirgi miqdor", "Oxirgi summa",
+    ])
+    collected: list[dict] = []
+    for item in items:
+        mxik_raw = str(_get(item, "tovar_id", "") or "").strip()
+        name = str(_get(item, "tovar_nomi_kirill", ""))
+        birlik = str(_get(item, "birligi", "dona") or "dona")
+        bosh_q = float(_get(item, "bosh_qoldiq_soni", 0))
+        bosh_s = float(_get(item, "bosh_qoldiq_summa", 0))
+        kirim_q = float(_get(item, "kirim_soni", 0))
+        kirim_s = float(_get(item, "kirim_summa", 0))
+        chiqim_q = float(_get(item, "chiqim_soni", 0))
+        chiqim_s = float(_get(item, "chiqim_summa", 0))
+        narx = float(_get(item, "ortacha_narx", 0))
+        ws_mh.append([
+            _safe_cell_text(name), _safe_cell_text(birlik),
+            bosh_q, bosh_s, kirim_q, kirim_s, chiqim_q, chiqim_s,
+            narx, bosh_q + kirim_q - chiqim_q, bosh_s + kirim_s - chiqim_s,
+        ])
+        collected.append({
+            "tovar_id": mxik_raw,
+            "tovar_nomi_kirill": name,
+            "birligi": birlik,
+            "bosh_qoldiq_soni": _get(item, "bosh_qoldiq_soni", 0),
+            "bosh_qoldiq_summa": _get(item, "bosh_qoldiq_summa", 0),
+            "kirim_soni": _get(item, "kirim_soni", 0),
+            "kirim_summa": _get(item, "kirim_summa", 0),
+            "chiqim_soni": _get(item, "chiqim_soni", 0),
+            "chiqim_summa": _get(item, "chiqim_summa", 0),
+            "ortacha_narx": _get(item, "ortacha_narx", 0),
+        })
+
+    mxik_summary = aggregate_by_mxik(collected)
+    ws_mx = wb.create_sheet("MXIK_Jamlama")
+    ws_mx.append([
+        "№", "MXIK", "Mahsulotlar toifasi", "Birligi", "Turlar soni",
+        "Bosh. soni", "Bosh. summa", "Kirim soni", "Kirim summa",
+        "Chiqim soni", "Chiqim summa", "Oxirgi soni", "Oxirgi summa",
+    ])
+    for idx_num, g in enumerate(mxik_summary, start=1):
+        ws_mx.append([
+            idx_num, _safe_cell_text(g["tovar_id"] or "-"), _safe_cell_text(g["tovar_nomi_kirill"]),
+            _safe_cell_text(g["birligi"]), g["types_count"],
+            float(g["bosh_qoldiq_soni"]), float(g["bosh_qoldiq_summa"]),
+            float(g["kirim_soni"]), float(g["kirim_summa"]),
+            float(g["chiqim_soni"]), float(g["chiqim_summa"]),
+            float(g["bosh_qoldiq_soni"] + g["kirim_soni"] - g["chiqim_soni"]),
+            float(g["bosh_qoldiq_summa"] + g["kirim_summa"] - g["chiqim_summa"]),
+        ])
+
+    ws_sh = wb.create_sheet("Kirimsiz_Sotuv_Tahlili")
+    ws_sh.append(["MXIK", "Tovar Nomi", "Bosh. soni", "Kirim soni", "Chiqim soni", "O'rtacha narx", "Ortiqcha soni", "Ortiqcha summa"])
+    for g in mxik_summary:
+        if g["farq_ortiqcha_soni"] > 0:
+            ws_sh.append([
+                _safe_cell_text(g["tovar_id"]), _safe_cell_text(g["tovar_nomi_kirill"]),
+                float(g["bosh_qoldiq_soni"]), float(g["kirim_soni"]), float(g["chiqim_soni"]),
+                float(g["ortacha_narx"]), float(g["farq_ortiqcha_soni"]), float(g["farq_ortiqcha_summa"]),
+            ])
+
+    ws_m = wb.create_sheet("Markirovka_Materiallar")
+    ws_m.append(["MXIK", "Tovar Nomi", "Bosh soni", "Kirim soni", "Chiqim soni", "Qoldiq soni", "Ombordagi kodlar"])
+    ws_md = wb.create_sheet("Markirovka_Kamchiliklari")
+    ws_md.append(["MXIK", "Tovar Nomi", "Kirim farqi", "Chiqim farqi", "Noma'lum kodlar", "Kamchilik sababi"])
+    for rec in marking_records:
+        ws_m.append([
+            _safe_cell_text(_get(rec, "tovar_id", "")), _safe_cell_text(_get(rec, "tovar_nomi_kirill", "")),
+            int(_get(rec, "bosh_markirovka_soni", 0)), int(_get(rec, "kirim_markirovka_soni", 0)),
+            int(_get(rec, "chiqim_markirovka_soni", 0)), int(_get(rec, "qoldiq_markirovka_soni", 0)),
+            _join_codes(_get(rec, "qoldiq_markirovkalar", [])),
+        ])
+        if _get(rec, "has_discrepancy", False):
+            ws_md.append([
+                _safe_cell_text(_get(rec, "tovar_id", "")), _safe_cell_text(_get(rec, "tovar_nomi_kirill", "")),
+                float(_get(rec, "kirim_farqi", 0)), float(_get(rec, "chiqim_farqi", 0)),
+                _join_codes(_get(rec, "noma_lum_chiqim_markirovkalar", [])),
+                _safe_cell_text(_get(rec, "kamchilik_sababi", "")),
+            ])
+
     if reconciliation and reconciliation.get("totals"):
-        ws_rec = wb.create_sheet("Nazorat_Tekshiruvi")
-        ws_rec["A1"] = f"Avtomatik Nazorat va Solishtirish (Reconciliation) - {company_name}"
-        ws_rec["A1"].font = _FONT_MAIN_TITLE
-        ws_rec["A2"] = f"Holat: {reconciliation.get('status', '')} | Chegara: < {reconciliation.get('tolerance', '0.01')} so'm"
-        ws_rec["A2"].font = _FONT_BOLD
+        ws_r = wb.create_sheet("Nazorat_Tekshiruvi")
+        ws_r.append(["Holat", reconciliation.get("status", "")])
+        for k, v in reconciliation["totals"].items():
+            ws_r.append([k, _safe_cell_text(v)])
 
-        rec_headers = ["Ko'rsatkich", "Raw Excel", "Import (Ledger)", "Hisobot", "Tafovut"]
-        ws_rec.append([])
-        ws_rec.append(rec_headers)
-        _style_header_rows(ws_rec, (4,), len(rec_headers), _FILL_EMERALD, _FILL_EMERALD_SUB)
+    output = output_file if output_file is not None else BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output
 
-        t = reconciliation["totals"]
-        rec_rows = [
-            ("Boshlang'ich qoldiq summasi", t.get("raw_bosh_summa", "0.00"), t.get("imported_bosh_summa", "0.00"), t.get("report_bosh_summa", "0.00"), t.get("bosh_diff", "0.00")),
-            ("Kirim summasi", t.get("raw_kirim_summa", "0.00"), t.get("imported_kirim_summa", "0.00"), t.get("report_kirim_summa", "0.00"), t.get("kirim_diff", "0.00")),
-            ("Chiqim miqdori", t.get("raw_chiqim_qty", "0.000"), t.get("imported_chiqim_qty", "0.000"), t.get("report_chiqim_qty", "0.000"), t.get("chiqim_qty_diff", "0.000")),
-            ("Chiqim (Sotuv tushumi vs Tannarx = Yalpi foyda)", t.get("raw_chiqim_summa", "0.00"), t.get("raw_chiqim_summa", "0.00"), t.get("report_chiqim_summa", "0.00"), t.get("gross_margin", "0.00")),
-            ("Balans tenglamasi farqi", "-", "-", "-", t.get("balance_diff", "0.00")),
-        ]
-        for r_i, row_data in enumerate(rec_rows, start=5):
-            for c_i, val in enumerate(row_data, start=1):
-                c = ws_rec.cell(row=r_i, column=c_i, value=_safe_cell_text(val))
-                c.font = _FONT_REGULAR
-                c.border = _BORDER_THIN
-                c.alignment = _ALIGN_LEFT if c_i == 1 else _ALIGN_RIGHT
 
-        iss = reconciliation.get("issues", {})
-        ws_rec.cell(row=11, column=1, value="Muammolar xulosasi").font = _FONT_BOLD
-        for offset, (lbl, cnt) in enumerate(
-            (
-                ("Xaritaga biriktirilmagan / MXIK yo'q (Unmapped)", iss.get("unmapped_count", 0)),
-                ("Dublikat qatorlar", iss.get("duplicate_count", 0)),
-                ("Sana oralig'idan tashqari", iss.get("out_of_period_count", 0)),
-                ("Format / manfiy qiymat xatolari", iss.get("format_error_count", 0)),
-                ("Yaxlitlash / QQS tafovutlari", iss.get("rounding_vat_count", 0)),
-            ),
-            start=12,
-        ):
-            ws_rec.cell(row=offset, column=1, value=lbl).border = _BORDER_THIN
-            ws_rec.cell(row=offset, column=2, value=int(cnt)).border = _BORDER_THIN
+def build_report_workbook(
+    company_name: str,
+    company_stir: str,
+    year: int,
+    items: Iterable,
+    marking_records: Iterable,
+    period_label: str = "Yillik",
+    output_file=None,
+    reconciliation: dict | None = None,
+    use_write_only: bool = False,
+):
+    """
+    Shablonga mos ko'p varaqli .xlsx hisobot yaratadi:
+      1. Moddiy_Hisobot (11 ustun, emerald sarlavha)
+      2. MXIK_Jamlama (13 ustun, MXIK bo'yicha jamlama)
+      3. Kirimsiz_Sotuv_Tahlili (Kirimsiz sotuvlar tahlili)
+      4. Markirovka_Materiallar
+      5. Markirovka_Kamchiliklari
+      6. Nazorat_Tekshiruvi (reconciliation mavjud bo'lsa)
+    """
+    if use_write_only:
+        return _build_large_workbook(
+            company_name=company_name,
+            company_stir=company_stir,
+            year=year,
+            items=items,
+            marking_records=marking_records,
+            period_label=period_label,
+            output_file=output_file,
+            reconciliation=reconciliation,
+        )
+    wb = openpyxl.Workbook()
 
-        for idx, w in enumerate([44, 20, 20, 20, 18], start=1):
-            ws_rec.column_dimensions[get_column_letter(idx)].width = w
+    collected_items = _write_moddiy_sheet(wb.active, company_name, company_stir, year, period_label, items)
+    mxik_summary = aggregate_by_mxik(collected_items)
+    _write_mxik_sheet(wb, company_name, company_stir, year, period_label, mxik_summary)
+    _write_shortage_sheet(wb, company_name, company_stir, year, mxik_summary)
+    _write_marking_sheets(wb, marking_records)
+    if reconciliation and reconciliation.get("totals"):
+        _write_reconciliation_sheet(wb, company_name, reconciliation)
 
     output = output_file if output_file is not None else BytesIO()
     wb.save(output)

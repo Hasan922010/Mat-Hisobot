@@ -1,0 +1,56 @@
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true"
+  onclick="if(event.target === this) document.getElementById('ledger-modal-root').innerHTML = ''">
+  <div class="bg-white border border-[#dce2d9] rounded-2xl max-w-4xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-xl">
+    <div class="px-5 py-4 bg-[#edf3ec] border-b border-[#dce2d9] flex items-center justify-between gap-3">
+      <div>
+        <p class="eyebrow text-[#234c38]">OMBOR JURNALI (LEDGER)</p>
+        <h3 class="text-base font-bold text-[#17241d]">
+          {% if item %}{{ item.tovar_nomi_kirill }}{% else %}{{ sku }}{% endif %}
+        </h3>
+        <p class="text-[11px] text-[#5e6a61] font-mono-num">SKU: {{ sku }}{% if item and item.tovar_id %} &middot; MXIK: {{ item.tovar_id }}{% endif %}</p>
+      </div>
+      <button type="button" onclick="document.getElementById('ledger-modal-root').innerHTML = ''"
+        class="px-3 py-1.5 rounded-lg border border-[#dce2d9] bg-white text-xs font-bold text-[#17241d] hover:bg-[#f8faf7]">
+        Yopish &times;
+      </button>
+    </div>
+
+    <div class="overflow-y-auto p-4">
+      {% if entries %}
+        <table class="min-w-full text-xs text-left">
+          <thead class="bg-[#f8faf7] text-[#5e6a61] uppercase">
+            <tr>
+              <th class="px-3 py-2 font-bold">Turi</th>
+              <th class="px-3 py-2 font-bold">Sana</th>
+              <th class="px-3 py-2 font-bold">Fayl / Qator</th>
+              <th class="px-3 py-2 font-bold text-right">Miqdor</th>
+              <th class="px-3 py-2 font-bold text-right">Narx</th>
+              <th class="px-3 py-2 font-bold text-right">Summa</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[#dce2d9]">
+            {% for e in entries %}
+              <tr>
+                <td class="px-3 py-2">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold
+                    {% if e.entry_type == 'KIRIM' %}bg-[#dcefd5] text-[#234c38]
+                    {% elif e.entry_type == 'CHIQIM' %}bg-[#fbe8e5] text-[#9c2d25]
+                    {% else %}bg-[#f8eed5] text-[#694600]{% endif %}">
+                    {{ e.get_entry_type_display }}
+                  </span>
+                </td>
+                <td class="px-3 py-2 font-mono-num text-[#5e6a61]">{{ e.doc_date|date:"Y-m-d"|default:"—" }}</td>
+                <td class="px-3 py-2 text-[#17241d]">{{ e.source_file }} <span class="text-[#5e6a61] font-mono-num">#{{ e.row_number }}</span></td>
+                <td class="px-3 py-2 text-right font-mono-num">{{ e.qty|floatformat:"0g" }}</td>
+                <td class="px-3 py-2 text-right font-mono-num">{{ e.unit_price|floatformat:"0g" }}</td>
+                <td class="px-3 py-2 text-right font-mono-num font-semibold">{{ e.total_summa|floatformat:"0g" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="text-sm text-[#5e6a61] text-center py-8">Ushbu tovar bo'yicha jurnal yozuvlari topilmadi.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>

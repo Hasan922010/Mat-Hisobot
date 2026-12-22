@@ -10,7 +10,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies and run unit tests
+        env:
+          DEBUG: "True"
+          SECRET_KEY: "ci-test-secret-key"
+        run: |
+          uv sync --frozen
+          uv run python manage.py check
+          uv run pytest reports/tests/test_engine.py reports/tests/test_excel.py reports/tests/test_marking.py
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

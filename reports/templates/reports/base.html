@@ -87,6 +87,7 @@
       <nav aria-label="Asosiy navigatsiya" class="flex items-center gap-3 sm:gap-4 text-sm">
         {% if user.is_authenticated %}
           <a href="{% url 'reports:dashboard' %}" class="text-[#5e6a61] hover:text-[#17241d] font-medium transition hidden sm:inline">Bosh sahifa</a>
+          <a href="{% url 'reports:manage_api_keys' %}" class="text-[#5e6a61] hover:text-[#17241d] font-medium transition hidden sm:inline">API</a>
           {% if user.is_staff %}
             <a href="/admin/" class="text-[#5e6a61] hover:text-[#17241d] font-medium transition hidden sm:inline">Admin</a>
           {% endif %}

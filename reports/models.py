@@ -5,6 +5,7 @@ from django.db import models
 class Company(models.Model):
     name = models.CharField(max_length=255, verbose_name="Korxona nomi")
     stir = models.CharField(max_length=20, unique=True, db_index=True, verbose_name="STIR")
+    saved_column_config = models.JSONField(default=dict, blank=True, verbose_name="Saqlangan ustun shabloni")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -16,6 +17,56 @@ class Company(models.Model):
         return f"{self.name} (STIR: {self.stir})"
 
 
+class CompanyMembership(models.Model):
+    ROLE_CHOICES = [
+        ("OWNER", "Egasi (To'liq huquq)"),
+        ("ACCOUNTANT", "Buxgalter (Yuklash va tahlil)"),
+        ("VIEWER", "Rahbar / Auditor (Faqat ko'rish)"),
+    ]
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="company_memberships",
+    )
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        related_name="memberships",
+    )
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default="ACCOUNTANT")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "company"], name="uniq_user_company_membership"),
+        ]
+        verbose_name = "Korxona a'zosi"
+        verbose_name_plural = "Korxona a'zolari"
+
+    def __str__(self):
+        return f"{self.user} @ {self.company.stir} ({self.role})"
+
+
+class APIKey(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="api_keys",
+    )
+    name = models.CharField(max_length=100, default="1C / ERP")
+    key = models.CharField(max_length=64, unique=True, db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "API kalit"
+        verbose_name_plural = "API kalitlar"
+
+    def __str__(self):
+        return f"{self.name} ({self.user})"
+
+
 class ReportBatch(models.Model):
     STATUS_CHOICES = [
         ("PENDING", "Navbatda"),
@@ -24,6 +75,14 @@ class ReportBatch(models.Model):
         ("FAILED", "Xatolik"),
     ]
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name="batches")
+    previous_batch = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="next_batches",
+        verbose_name="Oldingi davr hisoboti",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

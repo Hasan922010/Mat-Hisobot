@@ -22,10 +22,27 @@
           {{ batch.get_status_display }}
         </span>
         {% if batch.status == 'COMPLETED' %}
+          <a href="{% url 'reports:print_summary' batch.pk %}" target="_blank"
+            class="inline-flex items-center gap-1.5 bg-white hover:bg-[#edf3ed] text-[#234c38] border border-[#dce2d9] font-bold px-3.5 py-2.5 rounded-lg text-sm transition">
+            PDF / Chop etish
+          </a>
+          <a href="{% url 'reports:manage_team' batch.company.pk %}"
+            class="inline-flex items-center gap-1.5 bg-white hover:bg-[#edf3ed] text-[#17241d] border border-[#dce2d9] font-semibold px-3.5 py-2.5 rounded-lg text-sm transition">
+            Jamoa
+          </a>
           <a href="{% url 'reports:export_excel' batch.pk %}"
             class="inline-flex items-center gap-2 bg-[#234c38] hover:bg-[#183a2a] text-white font-bold px-4 py-2.5 rounded-lg text-sm transition">
             Excel Hisobot Yuklab Olish &darr;
           </a>
+        {% endif %}
+        {% if can_edit and batch.status != 'PENDING' and batch.status != 'PROCESSING' %}
+          <form method="post" action="{% url 'reports:reprocess_batch' batch.pk %}" class="inline">
+            {% csrf_token %}
+            <button type="submit"
+              class="inline-flex items-center gap-1.5 bg-white hover:bg-[#f8eed5] text-[#694600] border border-[#e5d2a0] font-bold px-3.5 py-2.5 rounded-lg text-sm transition">
+              Qayta hisoblash
+            </button>
+          </form>
         {% endif %}
       </div>
     </div>
@@ -59,6 +76,23 @@
         <div class="text-2xl font-bold font-mono-num text-[#234c38] mt-1 tracking-tight">{{ batch.fuzzy_merged_count }}</div>
       </div>
     </div>
+
+    {% if chart_bars %}
+      <section class="bg-white border border-[#dce2d9] rounded-2xl p-5" aria-label="Moliyaviy ko'rsatkichlar grafigi">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-[#5e6a61] mb-3">Aylanma va Qoldiq Dinamikasi (so'm)</h2>
+        <div class="space-y-2.5">
+          {% for b in chart_bars %}
+            <div class="grid grid-cols-[120px_1fr_110px] items-center gap-3 text-xs">
+              <span class="font-semibold text-[#17241d] truncate">{{ b.label }}</span>
+              <div class="h-3 bg-[#edf3ec] rounded-full overflow-hidden">
+                <div class="h-full rounded-full" style="width: {{ b.pct }}%; background: {{ b.color }};"></div>
+              </div>
+              <span class="text-right font-mono-num font-bold text-[#17241d]">{{ b.value|floatformat:"0g" }}</span>
+            </div>
+          {% endfor %}
+        </div>
+      </section>
+    {% endif %}
 
     <!-- Avtomatik Nazorat va Solishtirish (Reconciliation) -->
     {% if reconciliation.totals %}
@@ -263,7 +297,18 @@
                   {% endif %}
                 </td>
                 <td class="px-3 py-2.5 font-semibold text-[#17241d]">
-                  <span>{{ item.tovar_nomi_kirill }}</span>
+                  {% if item.internal_sku %}
+                    <button type="button"
+                      hx-get="{% url 'reports:ledger_drilldown' batch.pk item.internal_sku %}"
+                      hx-target="#ledger-modal-root"
+                      hx-swap="innerHTML"
+                      title="Hujjatlar kesimida (Ledger) tarixini ko'rish"
+                      class="text-left hover:text-[#234c38] hover:underline underline-offset-2 cursor-pointer">
+                      {{ item.tovar_nomi_kirill }}
+                    </button>
+                  {% else %}
+                    <span>{{ item.tovar_nomi_kirill }}</span>
+                  {% endif %}
                   {% if item.is_fuzzy_merged %}
                     <span title="POS nuqta, birlik yoki 60-belgili qisqarish Aqlli Filter orqali aniq kirim tovariga moslangan"
                       class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#f8eed5] text-[#694600] border border-[#e5d2a0] align-middle">
@@ -271,9 +316,21 @@
                     </span>
                   {% endif %}
                   {% if item.needs_review %}
-                    <span title="MXIK kodi ko'rsatilmagan — xaritaga biriktirish va tasdiqlash kerak"
-                      class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#fbe8e5] text-[#9c2d25] border border-[#e7c4be] align-middle">
-                      Tasdiqlash kerak
+                    <span id="review-badge-{{ item.pk }}" class="ml-1.5 inline-flex items-center gap-1 align-middle">
+                      <span title="MXIK kodi ko'rsatilmagan — xaritaga biriktirish va tasdiqlash kerak"
+                        class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#fbe8e5] text-[#9c2d25] border border-[#e7c4be]">
+                        Tasdiqlash kerak
+                      </span>
+                      {% if can_edit %}
+                        <button type="button"
+                          hx-post="{% url 'reports:confirm_item_review' batch.pk item.pk %}"
+                          hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                          hx-target="#review-badge-{{ item.pk }}"
+                          hx-swap="outerHTML"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#234c38] text-white hover:bg-[#183a2a]">
+                          &check;
+                        </button>
+                      {% endif %}
                     </span>
                   {% endif %}
                 </td>
@@ -331,7 +388,18 @@
                   {% endif %}
                 </td>
                 <td class="px-3 py-2.5 font-semibold text-[#17241d]">
-                  <span>{{ item.tovar_nomi_kirill }}</span>
+                  {% if item.internal_sku %}
+                    <button type="button"
+                      hx-get="{% url 'reports:ledger_drilldown' batch.pk item.internal_sku %}"
+                      hx-target="#ledger-modal-root"
+                      hx-swap="innerHTML"
+                      title="Hujjatlar kesimida (Ledger) tarixini ko'rish"
+                      class="text-left hover:text-[#234c38] hover:underline underline-offset-2 cursor-pointer">
+                      {{ item.tovar_nomi_kirill }}
+                    </button>
+                  {% else %}
+                    <span>{{ item.tovar_nomi_kirill }}</span>
+                  {% endif %}
                   {% if item.is_fuzzy_merged %}
                     <span title="POS nuqta, birlik yoki 60-belgili qisqarish Aqlli Filter orqali aniq kirim tovariga moslangan"
                       class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#f8eed5] text-[#694600] border border-[#e5d2a0] align-middle">
@@ -339,9 +407,21 @@
                     </span>
                   {% endif %}
                   {% if item.needs_review %}
-                    <span title="MXIK kodi ko'rsatilmagan — xaritaga biriktirish va tasdiqlash kerak"
-                      class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#fbe8e5] text-[#9c2d25] border border-[#e7c4be] align-middle">
-                      Tasdiqlash kerak
+                    <span id="review-badge-{{ item.pk }}" class="ml-1.5 inline-flex items-center gap-1 align-middle">
+                      <span title="MXIK kodi ko'rsatilmagan — xaritaga biriktirish va tasdiqlash kerak"
+                        class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#fbe8e5] text-[#9c2d25] border border-[#e7c4be]">
+                        Tasdiqlash kerak
+                      </span>
+                      {% if can_edit %}
+                        <button type="button"
+                          hx-post="{% url 'reports:confirm_item_review' batch.pk item.pk %}"
+                          hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+                          hx-target="#review-badge-{{ item.pk }}"
+                          hx-swap="outerHTML"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#234c38] text-white hover:bg-[#183a2a]">
+                          &check;
+                        </button>
+                      {% endif %}
                     </span>
                   {% endif %}
                 </td>
@@ -470,4 +550,5 @@
     </div>
   {% endif %}
 </div>
+<div id="ledger-modal-root"></div>
 {% endblock %}

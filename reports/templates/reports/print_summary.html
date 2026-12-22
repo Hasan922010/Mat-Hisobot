@@ -1,0 +1,107 @@
+{% load report_extras %}
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <title>Rasmiy Audit Xulosasi — {{ batch.company.name }} ({{ batch.year }})</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; color: #17241d; margin: 24px auto; max-width: 900px; font-size: 12px; line-height: 1.45; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 14px; margin: 18px 0 8px; border-bottom: 1.5px solid #234c38; padding-bottom: 4px; color: #234c38; }
+    .meta { color: #5e6a61; margin-bottom: 14px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 12px 0; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; }
+    .kpi-label { font-size: 10px; color: #5e6a61; text-transform: uppercase; }
+    .kpi-val { font-size: 16px; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+    table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 11px; }
+    th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; }
+    th { background: #edf3ec; font-weight: 700; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .danger { color: #9c2d25; font-weight: 700; }
+    .sign-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 36px; padding-top: 12px; }
+    .sign-line { border-top: 1px solid #17241d; margin-top: 28px; padding-top: 4px; font-size: 11px; color: #5e6a61; }
+    .no-print { margin-bottom: 16px; display: flex; gap: 8px; }
+    .btn { background: #234c38; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; font-weight: 700; cursor: pointer; text-decoration: none; font-size: 12px; }
+    .btn-sec { background: #edf3ec; color: #17241d; }
+    @media print { .no-print { display: none; } body { margin: 0; } }
+  </style>
+</head>
+<body>
+  <div class="no-print">
+    <button type="button" class="btn" onclick="window.print()">PDF saqlash / Chop etish</button>
+    <a href="{% url 'reports:batch_detail' batch.pk %}" class="btn btn-sec">&larr; Hisobotga qaytish</a>
+  </div>
+
+  <h1>MODDIY HISOBOT VA AUDIT XULOSASI</h1>
+  <div class="meta">
+    Korxona: <strong>{{ batch.company.name }}</strong> (STIR: {{ batch.company.stir }}) &middot;
+    Davr: <strong>{{ batch.year }} ({{ batch.period_label }})</strong> &middot;
+    Sana: {{ batch.created_at|date:"d.m.Y H:i" }}
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi"><div class="kpi-label">Jami Kirim</div><div class="kpi-val">{{ total_kirim|floatformat:"0g" }}</div></div>
+    <div class="kpi"><div class="kpi-label">Jami Chiqim (Tannarx)</div><div class="kpi-val">{{ total_chiqim|floatformat:"0g" }}</div></div>
+    <div class="kpi"><div class="kpi-label">Ombor Qoldig'i (Aktiv)</div><div class="kpi-val">{{ total_asset|floatformat:"0g" }}</div></div>
+    <div class="kpi"><div class="kpi-label">Kirimsiz Sotuv</div><div class="kpi-val danger">{{ batch.total_shortage_amount|floatformat:"0g" }}</div></div>
+  </div>
+
+  <h2>1. ABC Tahlili va Nazorat</h2>
+  <table>
+    <thead><tr><th>A-guruh (80% aktiv)</th><th>B-guruh (15% aktiv)</th><th>C-guruh (5% aktiv)</th><th>Markirovka kamchiliklari</th><th>Reconciliation holati</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="num">{{ abc.A }} ta tovar</td>
+        <td class="num">{{ abc.B }} ta tovar</td>
+        <td class="num">{{ abc.C }} ta tovar</td>
+        <td class="num">{{ batch.marking_discrepancy_count }} ta</td>
+        <td>{{ reconciliation.status|default:"—" }}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  {% if top_shortages %}
+    <h2>2. TOP-15 Kirimsiz Sotilgan Tovarlar</h2>
+    <table>
+      <thead><tr><th>MXIK</th><th>Tovar Nomi</th><th class="num">Kirimsiz soni</th><th class="num">Summa (so'm)</th></tr></thead>
+      <tbody>
+        {% for it in top_shortages %}
+          <tr>
+            <td>{{ it.tovar_id|default:"—" }}</td>
+            <td>{{ it.tovar_nomi_kirill }}</td>
+            <td class="num danger">{{ it.farq_ortiqcha_soni|floatformat:"0g" }}</td>
+            <td class="num danger">{{ it.farq_ortiqcha_summa|floatformat:"0g" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+
+  {% if dead_stock %}
+    <h2>3. Harakatsiz Zaxiralar (Dead Stock — Chiqim = 0)</h2>
+    <table>
+      <thead><tr><th>MXIK</th><th>Tovar Nomi</th><th class="num">Qoldiq soni</th><th class="num">Qoldiq summa (so'm)</th></tr></thead>
+      <tbody>
+        {% for it in dead_stock %}
+          <tr>
+            <td>{{ it.tovar_id|default:"—" }}</td>
+            <td>{{ it.tovar_nomi_kirill }}</td>
+            <td class="num">{{ it.farq_qoldiq_soni|floatformat:"0g" }}</td>
+            <td class="num">{{ it.farq_qoldiq_summa|floatformat:"0g" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+
+  {% if batch.ai_summary_markdown %}
+    <h2>4. AI Iqtisodchi-Tahlilchi Xulosasi</h2>
+    <div>{{ batch.ai_summary_markdown|render_ai_markdown }}</div>
+  {% endif %}
+
+  <div class="sign-grid">
+    <div><strong>Bosh buxgalter / Auditor:</strong><div class="sign-line">F.I.Sh., imzo va sana</div></div>
+    <div><strong>Korxona rahbari:</strong><div class="sign-line">F.I.Sh., imzo va M.O'.</div></div>
+  </div>
+</body>
+</html>

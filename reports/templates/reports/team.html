@@ -1,0 +1,59 @@
+{% extends "reports/base.html" %}
+{% block title %}Jamoa boshqaruvi · {{ company.name }}{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto space-y-6">
+  <div>
+    <a href="{% url 'reports:dashboard' %}" class="text-sm font-semibold text-[#234c38] underline underline-offset-4">&larr; Bosh sahifa</a>
+    <p class="eyebrow text-[#234c38] mt-4">JAMOA VA ROLLAR (RBAC)</p>
+    <h1 class="text-2xl sm:text-3xl font-bold text-[#17241d]">{{ company.name }}</h1>
+    <p class="text-xs text-[#5e6a61]">STIR: {{ company.stir }}</p>
+  </div>
+
+  <div class="bg-white border border-[#dce2d9] rounded-2xl p-6">
+    <h2 class="text-base font-bold text-[#17241d] mb-3">Yangi a'zo qo'shish</h2>
+    <form method="post" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="add">
+      <input name="identifier" required placeholder="Login yoki email"
+        class="rounded-lg border border-[#c8d2c8] px-3 py-2 text-sm text-[#17241d] outline-none">
+      <select name="role" class="rounded-lg border border-[#c8d2c8] bg-white px-3 py-2 text-sm text-[#17241d] outline-none">
+        <option value="VIEWER">Rahbar / Auditor (Faqat ko'rish)</option>
+        <option value="ACCOUNTANT">Buxgalter (Yuklash va tahlil)</option>
+        <option value="OWNER">Egasi (To'liq huquq)</option>
+      </select>
+      <button type="submit" class="bg-[#234c38] hover:bg-[#183a2a] text-white font-bold px-4 py-2 rounded-lg text-sm transition">
+        Qo'shish
+      </button>
+    </form>
+  </div>
+
+  <div class="bg-white border border-[#dce2d9] rounded-2xl overflow-hidden">
+    <div class="px-6 py-3.5 bg-[#edf3ec] border-b border-[#dce2d9] text-sm font-bold text-[#17241d]">Joriy a'zolar</div>
+    <table class="min-w-full text-sm text-left">
+      <tbody class="divide-y divide-[#dce2d9]">
+        {% for m in members %}
+          <tr>
+            <td class="px-6 py-3 font-semibold text-[#17241d]">{{ m.user.username }} <span class="text-xs text-[#5e6a61] font-normal">{{ m.user.email }}</span></td>
+            <td class="px-6 py-3"><span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#edf3ec] text-[#234c38]">{{ m.get_role_display }}</span></td>
+            <td class="px-6 py-3 text-right">
+              {% if m.user_id != user.id %}
+                <form method="post" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="remove">
+                  <input type="hidden" name="membership_id" value="{{ m.pk }}">
+                  <button type="submit" class="text-xs font-semibold text-[#9c2d25] hover:underline">Olib tashlash</button>
+                </form>
+              {% else %}
+                <span class="text-xs text-[#5e6a61]">Siz</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td class="px-6 py-6 text-center text-[#5e6a61]">A'zolar topilmadi.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

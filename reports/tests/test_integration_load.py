@@ -722,3 +722,44 @@ def test_immutable_ledger_storno_on_reprocess_and_reconciliation_excel(client, d
     wb = openpyxl.load_workbook(BytesIO(b"".join(exp_resp.streaming_content)), data_only=False)
     assert "Nazorat_Tekshiruvi" in wb.sheetnames
     assert wb["Nazorat_Tekshiruvi"]["E6"].value == "0.00"
+
+
+@pytest.mark.django_db
+def test_vat_payer_dashboard_upload_uses_net_cost_without_vat(client, django_user_model, monkeypatch, settings, tmp_path):
+    """QQS to'lovchi (vat_payer=1) rejimida dashboard yuklash QQSsiz tannarx (Стоимость поставки) ni olishi kerak."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    settings.MEDIA_ROOT = tmp_path / "media_vat"
+    user = django_user_model.objects.create_user(username="vat_user", password="Password123!")
+    client.force_login(user)
+    monkeypatch.setattr("reports.views.async_task", lambda func, bid: process_report_batch(bid))
+
+    kirim_csv = (
+        "MXIK,Примечание к товару,Количество,Стоимость поставки,Сумма НДС,Стоимость поставки с учётом НДС\n"
+        "08507001009000000,Akkumulyator 60Ah,2,1000000,120000,1120000\n"
+    ).encode("utf-8")
+    chiqim_csv = (
+        "MXIK,Маҳсулот номи,Миқдори,Нархи\n"
+        "08507001009000000,Akkumulyator 60Ah,1,700000\n"
+    ).encode("utf-8")
+
+    resp = client.post(
+        reverse("reports:dashboard"),
+        {
+            "company_name": "QQS Tolovchi MCHJ",
+            "stir": "309554433",
+            "year": "2026",
+            "period_label": "Yillik",
+            "vat_payer": "1",
+            "kirim_file": SimpleUploadedFile("k_vat.csv", kirim_csv, content_type="text/csv"),
+            "chiqim_file": SimpleUploadedFile("c_vat.csv", chiqim_csv, content_type="text/csv"),
+        },
+    )
+    assert resp.status_code == 302
+    batch = ReportBatch.objects.get(company__stir="309554433")
+    assert batch.column_config["vat_payer"] is True
+    it = batch.items.get()
+    # QQSsiz tannarx: 1,000,000 / 2 = 500,000 (1,120,000 / 2 = 560,000 EMAS!)
+    assert it.kirim_summa == Decimal("1000000.00")
+    assert it.ortacha_narx == Decimal("500000.00")
+    assert it.farq_qoldiq_summa == Decimal("500000.00")

@@ -4,7 +4,8 @@ import { loadPyodide } from 'pyodide';
 import { filename, purePackages, pyodidePackages } from './audit-dependencies.mjs';
 
 const sourcePaths = [
-  'reports/__init__.py', 'reports/services/__init__.py', 'reports/services/audit_engine.py',
+  'reports/__init__.py', 'reports/services/__init__.py', 'reports/services/accounting.py',
+  'reports/services/file_reader.py', 'reports/services/audit_engine.py',
   'reports/services/fuzzy_matcher.py', 'reports/services/marking_engine.py',
   'reports/services/excel_builder.py', 'reports/services/ai_advisor.py', 'netlify/lib/audit_bridge.py',
 ];

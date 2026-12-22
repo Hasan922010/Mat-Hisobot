@@ -106,6 +106,7 @@
 
       <label for="vat_payer" class="flex items-start gap-2.5 rounded-lg border border-[#dce2d9] bg-[#f8faf7] px-3 py-2 cursor-pointer">
         <input id="vat_payer" name="vat_payer" type="checkbox" value="1"
+          @change="if (boshName) $refs.boshInput.dispatchEvent(new Event('change', { bubbles: true })); if (kirimName) $refs.kirimInput.dispatchEvent(new Event('change', { bubbles: true })); if (chiqimName) $refs.chiqimInput.dispatchEvent(new Event('change', { bubbles: true }));"
           class="mt-0.5 h-4 w-4 rounded border-[#c8d2c8] accent-[#234c38]">
         <span class="text-xs text-[#17241d] leading-snug">
           <strong>QQS to'lovchi</strong> <span class="text-[#5e6a61]">(BHMS 4: tannarx QQSsiz summa bo'yicha olinadi)</span>
@@ -114,6 +115,20 @@
 
       <!-- Alohida Boshlang'ich qoldiq (ixtiyoriy) + Kirim + Chiqim -->
       <div x-show="mode === 'separate'" class="space-y-3.5">
+        {% if completed_batches %}
+          <div>
+            <label for="previous_batch_id" class="block text-xs font-semibold text-[#17241d] mb-1">
+              Oldingi davr qoldig'ini ulash <span class="font-normal text-[#5e6a61]">(boshlang'ich fayl o'rniga)</span>
+            </label>
+            <select id="previous_batch_id" name="previous_batch_id"
+              class="w-full rounded-lg border border-[#c8d2c8] bg-white px-2.5 py-2 text-xs text-[#17241d] outline-none">
+              <option value="">— Ulash shart emas —</option>
+              {% for pb in completed_batches %}
+                <option value="{{ pb.pk }}">{{ pb.company.name }} · {{ pb.year }} ({{ pb.period_label }})</option>
+              {% endfor %}
+            </select>
+          </div>
+        {% endif %}
         <div>
           <div class="flex items-center justify-between mb-1">
             <label for="bosh_file" class="flex items-center gap-1.5 text-xs font-semibold text-[#17241d]">
@@ -132,13 +147,13 @@
             class="flex flex-col items-center justify-center border border-dashed rounded-xl p-4 cursor-pointer hover:border-[#234c38] transition text-center"
           >
             <span class="text-xs font-semibold" :class="boshName ? 'text-[#234c38]' : 'text-[#5e6a61]'" x-text="boshName ? '✓ ' + boshName : 'Boshlang\'ich qoldiq fayli (ixtiyoriy)'"></span>
-            <input x-ref="boshInput" id="bosh_file" name="bosh_file" type="file" accept=".xlsx,.xls,.csv"
+            <input x-ref="boshInput" id="bosh_file" name="bosh_file" type="file" accept=".xlsx,.xls,.csv,.json"
               :disabled="mode !== 'separate'" class="sr-only"
               hx-post="{% url 'reports:preview_file' %}"
               hx-encoding="multipart/form-data"
               hx-trigger="change"
               hx-vals='{"role": "bosh"}'
-              hx-include="#vat_payer"
+              hx-include="#vat_payer, #stir"
               hx-target="#bosh-preview"
               hx-indicator="#preview-loading"
               @change="boshName = $event.target.files[0]?.name || ''; document.getElementById('compatibility-result').innerHTML = ''; scrollPreviewOnMobile()">
@@ -160,13 +175,13 @@
             class="flex flex-col items-center justify-center border border-dashed rounded-xl p-4 cursor-pointer hover:border-[#234c38] transition text-center"
           >
             <span class="text-xs font-semibold" :class="kirimName ? 'text-[#234c38]' : 'text-[#5e6a61]'" x-text="kirimName ? '✓ ' + kirimName : 'Kirim faylini tanlang (.xlsx, .xls, .csv)'"></span>
-            <input x-ref="kirimInput" id="kirim_file" name="kirim_file" type="file" accept=".xlsx,.xls,.csv"
+            <input x-ref="kirimInput" id="kirim_file" name="kirim_file" type="file" accept=".xlsx,.xls,.csv,.json"
               :required="mode === 'separate'" :disabled="mode !== 'separate'" class="sr-only"
               hx-post="{% url 'reports:preview_file' %}"
               hx-encoding="multipart/form-data"
               hx-trigger="change"
               hx-vals='{"role": "kirim"}'
-              hx-include="#vat_payer"
+              hx-include="#vat_payer, #stir"
               hx-target="#kirim-preview"
               hx-indicator="#preview-loading"
               @change="kirimName = $event.target.files[0]?.name || ''; document.getElementById('compatibility-result').innerHTML = ''; scrollPreviewOnMobile()">
@@ -188,13 +203,13 @@
             class="flex flex-col items-center justify-center border border-dashed rounded-xl p-4 cursor-pointer hover:border-[#234c38] transition text-center"
           >
             <span class="text-xs font-semibold" :class="chiqimName ? 'text-[#234c38]' : 'text-[#5e6a61]'" x-text="chiqimName ? '✓ ' + chiqimName : 'Chiqim faylini tanlang (.xlsx, .xls, .csv)'"></span>
-            <input x-ref="chiqimInput" id="chiqim_file" name="chiqim_file" type="file" accept=".xlsx,.xls,.csv"
+            <input x-ref="chiqimInput" id="chiqim_file" name="chiqim_file" type="file" accept=".xlsx,.xls,.csv,.json"
               :required="mode === 'separate'" :disabled="mode !== 'separate'" class="sr-only"
               hx-post="{% url 'reports:preview_file' %}"
               hx-encoding="multipart/form-data"
               hx-trigger="change"
               hx-vals='{"role": "chiqim"}'
-              hx-include="#vat_payer"
+              hx-include="#vat_payer, #stir"
               hx-target="#chiqim-preview"
               hx-indicator="#preview-loading"
               @change="chiqimName = $event.target.files[0]?.name || ''; document.getElementById('compatibility-result').innerHTML = ''; scrollPreviewOnMobile()">

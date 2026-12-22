@@ -15,6 +15,7 @@ from reports.models import (
 )
 from reports.services.ai_advisor import generate_ai_summary
 from reports.services.audit_engine import process_inventory_file, process_separate_files
+from reports.services.notifier import notify_batch_result
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,29 @@ def process_report_batch(batch_id: int) -> None:
     try:
         col_cfg = batch.column_config or {}
         vat_payer = bool(col_cfg.get("vat_payer", False))
+        carryover_items = None
+        carryover_markings = None
+        if not batch.bosh_file and batch.previous_batch_id:
+            carryover_items = list(
+                MaterialLineItem.objects.filter(
+                    batch_id=batch.previous_batch_id,
+                    farq_qoldiq_soni__gt=0,
+                ).values(
+                    "tovar_id",
+                    "tovar_nomi_kirill",
+                    "birligi",
+                    "ortacha_narx",
+                    "farq_qoldiq_soni",
+                    "farq_qoldiq_summa",
+                )
+            )
+            carryover_markings = list(
+                MarkingAuditRecord.objects.filter(
+                    batch_id=batch.previous_batch_id,
+                    qoldiq_markirovka_soni__gt=0,
+                ).values("tovar_id", "tovar_nomi_kirill", "qoldiq_markirovkalar")
+            )
+
         if batch.kirim_file and batch.chiqim_file:
             result = process_separate_files(
                 batch.kirim_file.path,
@@ -47,6 +71,8 @@ def process_report_batch(batch_id: int) -> None:
                 bosh_sheet=col_cfg.get("bosh_sheet"),
                 report_year=batch.year,
                 vat_payer=vat_payer,
+                carryover_items=carryover_items,
+                carryover_markings=carryover_markings,
             )
         else:
             result = process_inventory_file(
@@ -162,6 +188,7 @@ def process_report_batch(batch_id: int) -> None:
         batch.status = "COMPLETED"
         batch.progress_percent = 100
         batch.save(update_fields=["ai_summary_markdown", "status", "progress_percent"])
+        notify_batch_result(batch)
 
     except Exception as exc:
         logger.exception("ReportBatch #%s qayta ishlashda xatolik", batch_id)
@@ -170,4 +197,7 @@ def process_report_batch(batch_id: int) -> None:
             status="FAILED",
             error_message=safe_msg,
         )
+        batch.status = "FAILED"
+        batch.error_message = safe_msg
+        notify_batch_result(batch)
         raise

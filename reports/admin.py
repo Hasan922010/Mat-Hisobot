@@ -5,7 +5,16 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import UserChangeForm
 
-from .models import Company, InventoryLedgerEntry, MarkingAuditRecord, MaterialLineItem, ProductSKU, ReportBatch
+from .models import (
+    APIKey,
+    Company,
+    CompanyMembership,
+    InventoryLedgerEntry,
+    MarkingAuditRecord,
+    MaterialLineItem,
+    ProductSKU,
+    ReportBatch,
+)
 
 User = get_user_model()
 
@@ -31,6 +40,20 @@ class UniqueEmailUserAdmin(BaseUserAdmin):
 class CompanyAdmin(admin.ModelAdmin):
     list_display = ("name", "stir", "created_at")
     search_fields = ("name", "stir")
+
+
+@admin.register(CompanyMembership)
+class CompanyMembershipAdmin(admin.ModelAdmin):
+    list_display = ("user", "company", "role", "created_at")
+    list_filter = ("role", "company")
+    search_fields = ("user__username", "company__name", "company__stir")
+
+
+@admin.register(APIKey)
+class APIKeyAdmin(admin.ModelAdmin):
+    list_display = ("name", "user", "is_active", "created_at")
+    list_filter = ("is_active",)
+    search_fields = ("name", "user__username")
 
 
 @admin.register(ReportBatch)

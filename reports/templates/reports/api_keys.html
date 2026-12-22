@@ -1,0 +1,59 @@
+{% extends "reports/base.html" %}
+{% block title %}API Kalitlar · Mat-Hisobot{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto space-y-6">
+  <div>
+    <a href="{% url 'reports:dashboard' %}" class="text-sm font-semibold text-[#234c38] underline underline-offset-4">&larr; Bosh sahifa</a>
+    <p class="eyebrow text-[#234c38] mt-4">REST API v1 / INTEGRATSIYA</p>
+    <h1 class="text-2xl sm:text-3xl font-bold text-[#17241d]">API Kalitlar</h1>
+    <p class="text-xs text-[#5e6a61] mt-1">1C, ERP yoki avtomatik skriptlardan <code class="font-mono-num">/api/v1/batches/</code> orqali hisobot yuborish uchun.</p>
+  </div>
+
+  {% if new_raw_key %}
+    <div class="bg-[#edf3ec] border border-[#234c38] rounded-xl p-4 text-xs space-y-1">
+      <div class="font-bold text-[#234c38]">Yangi API kalit (faqat bir marta ko'rsatiladi):</div>
+      <div class="font-mono-num text-sm bg-white border border-[#dce2d9] rounded px-3 py-2 select-all">{{ new_raw_key }}</div>
+      <div class="text-[#5e6a61]">Header: <code>Authorization: Bearer {{ new_raw_key }}</code></div>
+    </div>
+  {% endif %}
+
+  <div class="bg-white border border-[#dce2d9] rounded-2xl p-6">
+    <h2 class="text-base font-bold text-[#17241d] mb-3">Yangi kalit yaratish</h2>
+    <form method="post" class="flex gap-3">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create">
+      <input name="name" required placeholder="Masalan: 1C Ombor"
+        class="flex-1 rounded-lg border border-[#c8d2c8] px-3 py-2 text-sm text-[#17241d] outline-none">
+      <button type="submit" class="bg-[#234c38] hover:bg-[#183a2a] text-white font-bold px-4 py-2 rounded-lg text-sm transition">
+        Kalit yaratish
+      </button>
+    </form>
+  </div>
+
+  <div class="bg-white border border-[#dce2d9] rounded-2xl overflow-hidden">
+    <div class="px-6 py-3.5 bg-[#edf3ec] border-b border-[#dce2d9] text-sm font-bold text-[#17241d]">Faol API kalitlar</div>
+    <table class="min-w-full text-sm text-left">
+      <tbody class="divide-y divide-[#dce2d9]">
+        {% for k in keys %}
+          <tr>
+            <td class="px-6 py-3 font-semibold text-[#17241d]">{{ k.name }}</td>
+            <td class="px-6 py-3 font-mono-num text-xs text-[#5e6a61]">{{ k.key|slice:":10" }}••••••••</td>
+            <td class="px-6 py-3 text-xs text-[#5e6a61]">{{ k.created_at|date:"d.m.Y" }}</td>
+            <td class="px-6 py-3 text-right">
+              <form method="post" class="inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="revoke">
+                <input type="hidden" name="key_id" value="{{ k.pk }}">
+                <button type="submit" class="text-xs font-semibold text-[#9c2d25] hover:underline">Bekor qilish</button>
+              </form>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td class="px-6 py-6 text-center text-[#5e6a61]">Hozircha API kalit yaratilmagan.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
