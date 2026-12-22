@@ -14,7 +14,6 @@ import pandas as pd
 
 from .fuzzy_matcher import canonical_name_key, deduplicate_names
 from .marking_engine import audit_marking_record, parse_marking_codes
-from .transliterator import latin_to_cyrillic
 
 CHUNK_SIZE = 50_000
 MAX_LEDGER_ROWS = 50_000
@@ -602,7 +601,7 @@ def check_files_compatibility(
         errors.append("Chiqim hujjatida miqdor ustuni topilmadi (masalan: 'Chiqim', 'Soni', 'Miqdor', 'Расход', 'Количество').")
 
     if ("tovar_id" in kirim_map) != ("tovar_id" in chiqim_map):
-        warnings.append("Bir hujjatda Tovar ID/MXIK ustuni bor, ikkinchisida yo'q — tovarlar Kirill nomi bo'yicha moslashtiriladi.")
+        warnings.append("Bir hujjatda Tovar ID/MXIK ustuni bor, ikkinchisida yo'q — tovarlar nomi bo'yicha moslashtiriladi.")
     if not any("ortacha_narx" in m or "summa" in m for m in (bosh_map, kirim_map, chiqim_map)):
         warnings.append("Hujjatlarda narx yoki summa ustuni topilmadi — summalar 0.00 ko'rinishida hisoblanadi.")
 
@@ -755,8 +754,8 @@ def _read_chunks_into_acc(
             kirim_m_vals = _get_series(raw_df, k_m_col).tolist() if k_m_col else None
             chiqim_m_vals = _get_series(raw_df, c_m_col).tolist() if c_m_col else None
 
-        # Unikal nomlar bo'yicha Lotin -> Kirill kesh
-        cyr_cache: dict[str, str] = {}
+        # Asl mahsulot nomini saqlash (faqat ortiqcha bo'shliqlar tozalanadi, Kirillga o'girilmaydi)
+        name_cache: dict[str, str] = {}
         dec2_cache: dict[object, tuple[Decimal, bool]] = {}
         dec3_cache: dict[object, tuple[Decimal, bool]] = {}
 
@@ -913,10 +912,10 @@ def _read_chunks_into_acc(
                             },
                         )
 
-            cyr_name = cyr_cache.get(raw_name)
+            cyr_name = name_cache.get(raw_name)
             if cyr_name is None:
-                cyr_name = " ".join(latin_to_cyrillic(raw_name).split())
-                cyr_cache[raw_name] = cyr_name
+                cyr_name = " ".join(raw_name.split())
+                name_cache[raw_name] = cyr_name
 
             birlik = birlik_list[i] or "dona"
             unit_key = normalize_unit_key(birlik)

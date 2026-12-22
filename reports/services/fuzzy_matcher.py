@@ -30,7 +30,7 @@ _TRAILING_TRUNC_NEW_RE = re.compile(
 _INLINE_DOT_RE = re.compile(r"(?<=[a-zа-я0-9])\.(?=[a-zа-я0-9])|(?<=[a-zа-я0-9]),(?=\d)")
 _PUNCT_TO_SPACE_RE = re.compile(r"[^a-zа-я0-9+]+")
 _NUM_RE = re.compile(r"\d+")
-_METRIC_UNITS = ("кг", "мл", "мм", "см")
+_METRIC_UNITS = ("кг", "мл", "мм", "см", "kg", "ml", "mm", "cm", "sm")
 
 _LABEL_NOISE = frozenset({"марка", "марки", "модель", "цвет"})
 

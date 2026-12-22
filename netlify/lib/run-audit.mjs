@@ -5,7 +5,7 @@ import { filename, purePackages, pyodidePackages } from './audit-dependencies.mj
 
 const sourcePaths = [
   'reports/__init__.py', 'reports/services/__init__.py', 'reports/services/audit_engine.py',
-  'reports/services/fuzzy_matcher.py', 'reports/services/transliterator.py', 'reports/services/marking_engine.py',
+  'reports/services/fuzzy_matcher.py', 'reports/services/marking_engine.py',
   'reports/services/excel_builder.py', 'reports/services/ai_advisor.py', 'netlify/lib/audit_bridge.py',
 ];
 

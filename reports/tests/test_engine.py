@@ -16,7 +16,6 @@ from reports.services.audit_engine import (
     read_file_preview,
 )
 from reports.services.fuzzy_matcher import deduplicate_names
-from reports.services.transliterator import latin_to_cyrillic
 from reports.validators import MAX_FILE_SIZE_BYTES, validate_uploaded_file
 
 
@@ -28,11 +27,23 @@ def test_decimal_guard_preserves_dot_and_converts_comma():
     assert clean_decimal(None) == Decimal("0.00")
 
 
-def test_latin_to_cyrillic_digraphs():
-    assert latin_to_cyrillic("O'zbekiston shakar choy") == "Ўзбекистон шакар чой"
-    assert latin_to_cyrillic("G'isht yog'och yulduz yaxshi") == "Ғишт ёғоч юлдуз яхши"
-    assert latin_to_cyrillic("Erkak tsirk") == "Эркак цирк"
-    assert latin_to_cyrillic("WINNER 10W40 Cobalt Eco") == "ВИННЕР 10В40 Собалт Эсо"
+def test_original_product_names_preserved_without_cyrillic_conversion(tmp_path):
+    """Kirim va chiqimdagi mahsulot nomlari Kirillga aylantirilmasdan asl holicha saqlanishi kerak."""
+    kirim_path = tmp_path / "k_orig.csv"
+    chiqim_path = tmp_path / "c_orig.csv"
+    pd.DataFrame([
+        {"MXIK": "02710005002000000", "Tovar nomi": "BORAX 10W40 SM/CF", "Soni": "10", "Summa": "500000"},
+        {"MXIK": "03820001001000000", "Tovar nomi": "WINNER Antifreeze G11", "Soni": "5", "Summa": "250000"},
+    ]).to_csv(kirim_path, index=False)
+    pd.DataFrame([
+        {"MXIK": "02710005002000000", "Tovar nomi": "BORAX 10W40 SM/CF", "Soni": "3", "Summa": "180000"},
+    ]).to_csv(chiqim_path, index=False)
+
+    res = process_separate_files(kirim_path, chiqim_path)
+    by_name = {it["tovar_nomi_kirill"]: it for it in res["items"]}
+    assert "BORAX 10W40 SM/CF" in by_name
+    assert "WINNER Antifreeze G11" in by_name
+    assert by_name["BORAX 10W40 SM/CF"]["farq_qoldiq_soni"] == Decimal("7.000")
 
 
 def test_header_aliasing_uz_and_ru():
@@ -84,14 +95,14 @@ def test_process_inventory_file_shortage_and_no_synthetic_rows(tmp_path):
     assert all("KATEGORIYA SVODNIY" not in it["tovar_nomi_kirill"] for it in items.values())
 
     shakar = items["101"]
-    assert shakar["tovar_nomi_kirill"] == "Шакар оқ"
+    assert shakar["tovar_nomi_kirill"] == "Shakar oq"
     assert shakar["ortacha_narx"] == Decimal("12000.50")
     assert shakar["farq_qoldiq_soni"] == Decimal("0.000")
     assert shakar["farq_ortiqcha_soni"] == Decimal("5.000")
     assert shakar["farq_ortiqcha_summa"] == Decimal("60002.50")
 
     yog = items["102"]
-    assert yog["tovar_nomi_kirill"] == "Ёғ кунгабоқар"
+    assert yog["tovar_nomi_kirill"] == "Yog' kungaboqar"
     assert yog["ortacha_narx"] == Decimal("18500.25")
     assert yog["farq_qoldiq_soni"] == Decimal("12.000")
     assert yog["farq_ortiqcha_soni"] == Decimal("0.000")
@@ -111,7 +122,7 @@ def test_duplicate_xlsx_headers_do_not_crash_dataframe_str(tmp_path):
 
     result = process_inventory_file(xlsx_path)
     assert len(result["items"]) == 1
-    assert result["items"][0]["tovar_nomi_kirill"] == "Ун олий"
+    assert result["items"][0]["tovar_nomi_kirill"] == "Un oliy"
     assert result["items"][0]["ortacha_narx"] == Decimal("10000.00")
 
 
@@ -343,10 +354,10 @@ def test_multidot_numbers_round_half_up_and_xlrd_available(tmp_path):
     res = process_inventory_file(csv_path)
     by_name = {it["tovar_nomi_kirill"]: it for it in res["items"]}
     # "1.200.50" -> 1200.50 (0.0 ga tushib ketmasligi kerak)
-    assert by_name["Маҳсулот А"]["ortacha_narx"] == Decimal("1200.50")
-    assert by_name["Маҳсулот А"]["farq_ortiqcha_summa"] == Decimal("2401.00")
+    assert by_name["Mahsulot A"]["ortacha_narx"] == Decimal("1200.50")
+    assert by_name["Mahsulot A"]["farq_ortiqcha_summa"] == Decimal("2401.00")
     # 0.5 * 10.01 = 5.005 -> ROUND_HALF_UP bilan 5.01 (bank yaxlitlashida 5.00 bo'lib qolardi)
-    assert by_name["Маҳсулот Б"]["farq_ortiqcha_summa"] == Decimal("5.01")
+    assert by_name["Mahsulot B"]["farq_ortiqcha_summa"] == Decimal("5.01")
 
 
 def test_extract_mxik_digits_from_mixed_name_and_group_files(tmp_path):
