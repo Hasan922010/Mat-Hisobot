@@ -52,7 +52,7 @@ services:
     volumes:
       - media_data:/app/media
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health/', timeout=3); assert r.status == 200"]
+      test: ["CMD", "python", "-c", "import os, urllib.request; host=os.environ.get('ALLOWED_HOSTS','localhost').split(',')[0].strip() or 'localhost'; req=urllib.request.Request('http://127.0.0.1:8000/health/', headers={'Host': host, 'X-Forwarded-Proto': 'https'}); r=urllib.request.urlopen(req, timeout=3); assert r.status == 200"]
       interval: 10s
       timeout: 5s
       retries: 12

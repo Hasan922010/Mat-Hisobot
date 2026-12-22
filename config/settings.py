@@ -131,6 +131,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_REDIRECT_EXEMPT = [r"^health/$"]
     CSRF_TRUSTED_ORIGINS = [
         o.strip() for o in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()
     ]
