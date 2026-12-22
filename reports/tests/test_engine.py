@@ -550,3 +550,23 @@ def test_unmapped_and_empty_name_rows_flagged_in_reconciliation(tmp_path):
     assert rec["issues"]["out_of_period_count"] == 1
     assert Decimal(rec["totals"]["kirim_diff"]) == Decimal("500000.00")
     assert res["items"][0]["needs_review"] is True
+
+
+def test_xlsx_short_data_rows_padded_to_header_width(tmp_path):
+    """openpyxl read_only=True da oxirgi ustunlari bo'sh (qisqa) qatorlar DataFrame xatosi bermasligi kerak."""
+    xlsx_path = tmp_path / "short_rows.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["MXIK", "Tovar nomi", "Kirim", "Chiqim", "Summa", "Izoh1", "Izoh2", "Izoh3"])
+    ws.append(["08507001009000000", "Akkumulyator 60Ah", 5, 2, 2500000])  # 5 < 8 ustun!
+    wb.save(xlsx_path)
+
+    prev = read_file_preview(xlsx_path)
+    assert len(prev["headers"]) == 8
+    assert len(prev["rows"][0]) == 8
+
+    res = process_inventory_file(xlsx_path)
+    assert len(res["items"]) == 1
+    assert res["items"][0]["tovar_nomi_kirill"] == "Akkumulyator 60Ah"
+    assert res["items"][0]["farq_qoldiq_soni"] == Decimal("3.000")
+    assert res["reconciliation"]["status"] == "OK - Mos"

@@ -461,11 +461,12 @@ def _iter_file_chunks(
         if not headers:
             return
 
+        n_cols = len(headers)
         batch: list[tuple] = []
         for row in rows_iter:
             if not row or not any(cell is not None and str(cell).strip() for cell in row):
                 continue
-            batch.append(row[: len(headers)])
+            batch.append(row[:n_cols] if len(row) >= n_cols else row + (None,) * (n_cols - len(row)))
             if len(batch) >= chunk_size:
                 yield pd.DataFrame(batch, columns=headers)
                 batch.clear()
@@ -527,7 +528,8 @@ def read_file_preview(
                     if max_rows <= 0:
                         break
                     continue
-                rows.append(["" if c is None else str(c).strip() for c in row[: len(headers)]])
+                padded = row[: len(headers)] if len(row) >= len(headers) else row + (None,) * (len(headers) - len(row))
+                rows.append(["" if c is None else str(c).strip() for c in padded])
                 if len(rows) >= max_rows:
                     break
             return {
