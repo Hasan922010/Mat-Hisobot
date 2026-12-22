@@ -68,6 +68,7 @@ HEADER_ALIASES: dict[str, list[str]] = {
         "стоимость_поставки_с_учётом_ндс",
         "стоимость_поставки_с_учетом_ндс",
         "стоимость_поставки",
+        "сумма_без_ндс",
         "summa",
         "jami_summa",
         "kirim_summa",
@@ -317,15 +318,34 @@ def _normalize_header(col: object) -> str:
     return text.strip("_")
 
 
-def map_headers(columns: list[object]) -> dict[str, str]:
-    """Fayl ustunlarini kanonik maydon nomlariga moslashtiradi (avval aniq, keyin qisman)."""
+_VAT_FREE_SUMMA_ALIASES = [
+    "стоимость_поставки",
+    "сумма_без_ндс",
+    "стоимость_без_ндс",
+    "без_ндс",
+    "summa",
+    "jami_summa",
+    "kirim_summa",
+    "chiqim_summa",
+    "сумма",
+    "стоимость",
+    "всего",
+    "нархи",
+    "стоимость_поставки_с_учётом_ндс",
+    "стоимость_поставки_с_учетом_ндс",
+]
+
+
+def map_headers(columns: list[object], vat_payer: bool = False) -> dict[str, str]:
+    """Fayl ustunlarini kanonik maydon nomlariga moslashtiradi (vat_payer=True bo'lsa QQSsiz summa ustuvor)."""
     normalized = {_normalize_header(c): str(c) for c in columns if c is not None and str(c).strip()}
     mapping: dict[str, str] = {}
     used_cols: set[str] = set()
 
     # 1-bosqich: Barcha maydonlar uchun to'g'ridan-to'g'ri aniq moslik
     for canonical, aliases in HEADER_ALIASES.items():
-        for alias in aliases:
+        eff_aliases = _VAT_FREE_SUMMA_ALIASES if (vat_payer and canonical == "summa") else aliases
+        for alias in eff_aliases:
             norm_alias = _normalize_header(alias)
             if norm_alias in normalized and normalized[norm_alias] not in used_cols:
                 mapping[canonical] = normalized[norm_alias]
@@ -336,6 +356,7 @@ def map_headers(columns: list[object]) -> dict[str, str]:
     for canonical, aliases in HEADER_ALIASES.items():
         if canonical in mapping:
             continue
+        eff_aliases = _VAT_FREE_SUMMA_ALIASES if (vat_payer and canonical == "summa") else aliases
         excluded_words = _HEADER_EXCLUSIONS.get(canonical, ())
         for norm_col, orig_col in normalized.items():
             if orig_col in used_cols:
@@ -344,7 +365,7 @@ def map_headers(columns: list[object]) -> dict[str, str]:
                 continue
             tokens = set(norm_col.split("_"))
             matched = False
-            for a in aliases:
+            for a in eff_aliases:
                 na = _normalize_header(a)
                 if len(na) >= 4:
                     if na in norm_col:
@@ -555,6 +576,7 @@ def check_files_compatibility(
     bosh_file=None,
     bosh_col_map: dict[str, str] | None = None,
     bosh_sheet: str | None = None,
+    vat_payer: bool = False,
 ) -> dict:
     """Alohida (ixtiyoriy Boshlang'ich qoldiq), Kirim va Chiqim hujjatlarining ustunlari mosligini tekshiradi."""
     errors: list[str] = []
@@ -566,7 +588,7 @@ def check_files_compatibility(
             bosh_cols = read_file_headers(bosh_file, role="bosh", sheet_name=bosh_sheet)
         except Exception as exc:
             return {"compatible": False, "errors": [f"Boshlang'ich qoldiq faylini o'qishda xatolik: {exc}"], "warnings": [], "bosh_map": {}, "kirim_map": {}, "chiqim_map": {}}
-        bosh_map = map_headers(bosh_cols)
+        bosh_map = map_headers(bosh_cols, vat_payer=vat_payer)
         if bosh_col_map:
             bosh_map.update({k: v for k, v in bosh_col_map.items() if v})
         if "tovar_nomi" not in bosh_map:
@@ -584,11 +606,11 @@ def check_files_compatibility(
     except Exception as exc:
         return {"compatible": False, "errors": [f"Chiqim faylini o'qishda xatolik: {exc}"], "warnings": [], "bosh_map": bosh_map, "kirim_map": {}, "chiqim_map": {}}
 
-    kirim_map = map_headers(kirim_cols)
+    kirim_map = map_headers(kirim_cols, vat_payer=vat_payer)
     if kirim_col_map:
         kirim_map.update({k: v for k, v in kirim_col_map.items() if v})
 
-    chiqim_map = map_headers(chiqim_cols)
+    chiqim_map = map_headers(chiqim_cols, vat_payer=vat_payer)
     if chiqim_col_map:
         chiqim_map.update({k: v for k, v in chiqim_col_map.items() if v})
 
@@ -666,6 +688,7 @@ def _read_chunks_into_acc(
     explicit_map: dict[str, str] | None = None,
     sheet_name: str | None = None,
     report_year: int | None = None,
+    vat_payer: bool = False,
 ) -> bool:
     """
     Faylni oqimli (streaming) o'qib, 100% Decimal aniqlikda raw_groups, ledger_entries,
@@ -682,7 +705,7 @@ def _read_chunks_into_acc(
         if raw_df.empty:
             continue
         if header_map is None:
-            header_map = map_headers(list(raw_df.columns))
+            header_map = map_headers(list(raw_df.columns), vat_payer=vat_payer)
             if explicit_map:
                 for k, v in explicit_map.items():
                     norm_v = " ".join(str(v).split()) if v else ""
@@ -1433,6 +1456,7 @@ def process_inventory_file(
     file_path: str | Path,
     progress_callback: Callable[[int], None] | None = None,
     report_year: int | None = None,
+    vat_payer: bool = False,
 ) -> dict:
     """Bitta umumiy faylni oqimli o'qib, Svod, Ledger, Reconciliation va Markirovka auditini bajaradi."""
     raw_groups: dict[tuple[str, str, str], dict] = {}
@@ -1449,6 +1473,7 @@ def process_inventory_file(
         progress_callback,
         progress_base=15,
         report_year=report_year,
+        vat_payer=vat_payer,
     )
     return _finalize_svod_and_marking(raw_groups, marking_acc, has_marking_cols, ledger_entries, recon, progress_callback)
 
@@ -1465,6 +1490,7 @@ def process_separate_files(
     bosh_col_map: dict[str, str] | None = None,
     bosh_sheet: str | None = None,
     report_year: int | None = None,
+    vat_payer: bool = False,
 ) -> dict:
     """Alohida (ixtiyoriy Boshlang'ich qoldiq), Kirim va Chiqim hujjatlarini oqimli o'qib, birlashtiradi va audit qiladi."""
     raw_groups: dict[tuple[str, str, str], dict] = {}
@@ -1485,6 +1511,7 @@ def process_separate_files(
             explicit_map=bosh_col_map,
             sheet_name=bosh_sheet,
             report_year=report_year,
+            vat_payer=vat_payer,
         )
         if progress_callback:
             progress_callback(25)
@@ -1500,6 +1527,7 @@ def process_separate_files(
         explicit_map=kirim_col_map,
         sheet_name=kirim_sheet,
         report_year=report_year,
+        vat_payer=vat_payer,
     )
     if progress_callback:
         progress_callback(45)
@@ -1515,6 +1543,7 @@ def process_separate_files(
         explicit_map=chiqim_col_map,
         sheet_name=chiqim_sheet,
         report_year=report_year,
+        vat_payer=vat_payer,
     )
     return _finalize_svod_and_marking(
         raw_groups,

@@ -171,3 +171,27 @@ def test_excel_moddiy_by_name_and_mxik_jamlama_and_kirimsiz_by_mxik():
     assert ws_ks["G4"].value == 15.0
     assert ws_ks["I4"].value == 20000.0
     assert ws_ks["B5"].value == "JAMI"
+
+
+def test_excel_moddiy_hisobot_uses_exact_document_sums_and_balance_formula():
+    """Bosh va Kirim narxlari har xil bo'lganda Excel Moddiy_Hisobot haqiqiy hujjat summalarini saqlashi kerak."""
+    items = [
+        {
+            "tovar_id": "08507001009000000",
+            "tovar_nomi_kirill": "Akkumulyator 50L",
+            "birligi": "dona",
+            "bosh_qoldiq_soni": Decimal("10.000"),
+            "bosh_qoldiq_summa": Decimal("100000.00"),
+            "kirim_soni": Decimal("5.000"),
+            "kirim_summa": Decimal("65000.00"),
+            "chiqim_soni": Decimal("3.000"),
+            "chiqim_summa": Decimal("33000.00"),
+            "ortacha_narx": Decimal("11000.00"),
+        }
+    ]
+    stream = build_report_workbook("Test MCHJ", "123", 2026, items, [])
+    wb = openpyxl.load_workbook(stream, data_only=False)
+    ws_mh = wb["Moddiy_Hisobot"]
+    assert ws_mh["D6"].value == 100000.0
+    assert ws_mh["F6"].value == 65000.0
+    assert ws_mh["K6"].value == "=D6+F6-H6"

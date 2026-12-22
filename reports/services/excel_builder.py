@@ -145,18 +145,20 @@ def build_report_workbook(
                 row_dict[sum_k] = val_s
         collected_items.append(row_dict)
 
+        bosh_sum_exact = row_dict.get("bosh_qoldiq_summa")
+        kirim_sum_exact = row_dict.get("kirim_summa")
         row_vals = [
             _safe_cell_text(name),
             _safe_cell_text(birlik),
             bosh_q,
-            f"=C{r_mh}*I{r_mh}",
+            float(bosh_sum_exact) if bosh_sum_exact is not None else f"=C{r_mh}*I{r_mh}",
             kirim_q,
-            f"=E{r_mh}*I{r_mh}",
+            float(kirim_sum_exact) if kirim_sum_exact is not None else f"=E{r_mh}*I{r_mh}",
             chiqim_q,
             f"=G{r_mh}*I{r_mh}",
             narx,
             f"=C{r_mh}+E{r_mh}-G{r_mh}",
-            f"=J{r_mh}*I{r_mh}",
+            f"=D{r_mh}+F{r_mh}-H{r_mh}",
         ]
         for c_idx, val in enumerate(row_vals, start=1):
             c = ws_mh.cell(row=r_mh, column=c_idx, value=val)

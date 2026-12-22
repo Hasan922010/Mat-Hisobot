@@ -85,7 +85,8 @@ def preview_file(request):
         )
 
     headers = preview["headers"]
-    detected = map_headers(headers)
+    vat_payer = request.POST.get("vat_payer", "").lower() in ("1", "true", "on", "yes")
+    detected = map_headers(headers, vat_payer=vat_payer)
     if role == "bosh":
         soni_default = detected.get("bosh_qoldiq_soni") or detected.get("quantity") or detected.get("kirim_soni", "")
         markirovka_default = detected.get("bosh_markirovka") or detected.get("markirovka", "")
@@ -154,6 +155,7 @@ def check_compatibility(request):
             {"result": {"compatible": False, "errors": errors, "warnings": []}},
         )
 
+    vat_payer = request.POST.get("vat_payer", "").lower() in ("1", "true", "on", "yes")
     bosh_col_map = _extract_col_map(request.POST, "bosh") if bosh_file else {}
     kirim_col_map = _extract_col_map(request.POST, "kirim")
     chiqim_col_map = _extract_col_map(request.POST, "chiqim")
@@ -170,6 +172,7 @@ def check_compatibility(request):
         bosh_file=bosh_file,
         bosh_col_map=bosh_col_map,
         bosh_sheet=bosh_sheet,
+        vat_payer=vat_payer,
     )
     return render(request, "reports/partials/compatibility_result.html", {"result": result})
 
@@ -186,6 +189,7 @@ def dashboard(request):
         kirim_file = request.FILES.get("kirim_file")
         chiqim_file = request.FILES.get("chiqim_file")
         legacy_file = request.FILES.get("file")
+        vat_payer = request.POST.get("vat_payer", "").lower() in ("1", "true", "on", "yes")
 
         if not company_name or not stir or not year_raw.isdigit():
             messages.error(request, "Korxona nomi, STIR va yilni to'g'ri kiriting.")
@@ -232,6 +236,7 @@ def dashboard(request):
                 bosh_file=bosh_file,
                 bosh_col_map=bosh_col_map,
                 bosh_sheet=bosh_sheet,
+                vat_payer=vat_payer,
             )
             if not compat["compatible"]:
                 for err in compat["errors"]:
@@ -263,6 +268,7 @@ def dashboard(request):
                 "bosh_sheet": bosh_sheet,
                 "kirim_sheet": kirim_sheet,
                 "chiqim_sheet": chiqim_sheet,
+                "vat_payer": vat_payer,
             },
             status="PENDING",
             progress_percent=0,

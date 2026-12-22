@@ -31,8 +31,9 @@ def process_report_batch(batch_id: int) -> None:
         ReportBatch.objects.filter(pk=batch_id).update(progress_percent=pct)
 
     try:
+        col_cfg = batch.column_config or {}
+        vat_payer = bool(col_cfg.get("vat_payer", False))
         if batch.kirim_file and batch.chiqim_file:
-            col_cfg = batch.column_config or {}
             result = process_separate_files(
                 batch.kirim_file.path,
                 batch.chiqim_file.path,
@@ -45,12 +46,14 @@ def process_report_batch(batch_id: int) -> None:
                 bosh_col_map=col_cfg.get("bosh"),
                 bosh_sheet=col_cfg.get("bosh_sheet"),
                 report_year=batch.year,
+                vat_payer=vat_payer,
             )
         else:
             result = process_inventory_file(
                 batch.uploaded_file.path,
                 progress_callback=_update_progress,
                 report_year=batch.year,
+                vat_payer=vat_payer,
             )
         items = result["items"]
         skus = result.get("skus", [])

@@ -570,3 +570,16 @@ def test_xlsx_short_data_rows_padded_to_header_width(tmp_path):
     assert res["items"][0]["tovar_nomi_kirill"] == "Akkumulyator 60Ah"
     assert res["items"][0]["farq_qoldiq_soni"] == Decimal("3.000")
     assert res["reconciliation"]["status"] == "OK - Mos"
+
+
+def test_vat_payer_selects_net_cost_without_vat():
+    cols = [
+        "MXIK",
+        "Примечание к товару",
+        "Количество",
+        "Стоимость поставки",
+        "Сумма НДС",
+        "Стоимость поставки с учётом НДС",
+    ]
+    assert map_headers(cols, vat_payer=False)["summa"] == "Стоимость поставки с учётом НДС"
+    assert map_headers(cols, vat_payer=True)["summa"] == "Стоимость поставки"

@@ -104,6 +104,14 @@
         </div>
       </div>
 
+      <label for="vat_payer" class="flex items-start gap-2.5 rounded-lg border border-[#dce2d9] bg-[#f8faf7] px-3 py-2 cursor-pointer">
+        <input id="vat_payer" name="vat_payer" type="checkbox" value="1"
+          class="mt-0.5 h-4 w-4 rounded border-[#c8d2c8] accent-[#234c38]">
+        <span class="text-xs text-[#17241d] leading-snug">
+          <strong>QQS to'lovchi</strong> <span class="text-[#5e6a61]">(BHMS 4: tannarx QQSsiz summa bo'yicha olinadi)</span>
+        </span>
+      </label>
+
       <!-- Alohida Boshlang'ich qoldiq (ixtiyoriy) + Kirim + Chiqim -->
       <div x-show="mode === 'separate'" class="space-y-3.5">
         <div>
@@ -130,6 +138,7 @@
               hx-encoding="multipart/form-data"
               hx-trigger="change"
               hx-vals='{"role": "bosh"}'
+              hx-include="#vat_payer"
               hx-target="#bosh-preview"
               hx-indicator="#preview-loading"
               @change="boshName = $event.target.files[0]?.name || ''; document.getElementById('compatibility-result').innerHTML = ''; scrollPreviewOnMobile()">
@@ -157,6 +166,7 @@
               hx-encoding="multipart/form-data"
               hx-trigger="change"
               hx-vals='{"role": "kirim"}'
+              hx-include="#vat_payer"
               hx-target="#kirim-preview"
               hx-indicator="#preview-loading"
               @change="kirimName = $event.target.files[0]?.name || ''; document.getElementById('compatibility-result').innerHTML = ''; scrollPreviewOnMobile()">
@@ -184,6 +194,7 @@
               hx-encoding="multipart/form-data"
               hx-trigger="change"
               hx-vals='{"role": "chiqim"}'
+              hx-include="#vat_payer"
               hx-target="#chiqim-preview"
               hx-indicator="#preview-loading"
               @change="chiqimName = $event.target.files[0]?.name || ''; document.getElementById('compatibility-result').innerHTML = ''; scrollPreviewOnMobile()">
