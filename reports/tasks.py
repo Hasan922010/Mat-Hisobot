@@ -6,7 +6,13 @@ import logging
 
 from django.db import transaction
 
-from reports.models import MarkingAuditRecord, MaterialLineItem, ReportBatch
+from reports.models import (
+    InventoryLedgerEntry,
+    MarkingAuditRecord,
+    MaterialLineItem,
+    ProductSKU,
+    ReportBatch,
+)
 from reports.services.ai_advisor import generate_ai_summary
 from reports.services.audit_engine import process_inventory_file, process_separate_files
 
@@ -38,16 +44,83 @@ def process_report_batch(batch_id: int) -> None:
                 bosh_path=batch.bosh_file.path if batch.bosh_file else None,
                 bosh_col_map=col_cfg.get("bosh"),
                 bosh_sheet=col_cfg.get("bosh_sheet"),
+                report_year=batch.year,
             )
         else:
             result = process_inventory_file(
                 batch.uploaded_file.path,
                 progress_callback=_update_progress,
+                report_year=batch.year,
             )
         items = result["items"]
+        skus = result.get("skus", [])
+        ledger_rows = result.get("ledger_entries", [])
         marking_records = result["marking_records"]
+        reconciliation = result.get("reconciliation", {})
 
         with transaction.atomic():
+            # 1. ProductSKU katalogini yangilash (barqaror Ichki_SKU)
+            sku_codes = [s["internal_sku"] for s in skus]
+            existing_skus = {
+                s.internal_sku: s
+                for s in ProductSKU.objects.filter(company=batch.company, internal_sku__in=sku_codes)
+            }
+            new_sku_objs = [
+                ProductSKU(company=batch.company, **s)
+                for s in skus
+                if s["internal_sku"] not in existing_skus
+            ]
+            if new_sku_objs:
+                ProductSKU.objects.bulk_create(new_sku_objs, batch_size=5000, ignore_conflicts=True)
+                existing_skus = {
+                    s.internal_sku: s
+                    for s in ProductSKU.objects.filter(company=batch.company, internal_sku__in=sku_codes)
+                }
+
+            # 2. O'zgarmas jurnal (Ledger): eski yozuvlarni o'chirmasdan storno qilish
+            prev_active = list(
+                InventoryLedgerEntry.objects.filter(
+                    batch=batch,
+                    is_storno=False,
+                    storno_entries__isnull=True,
+                )
+            )
+            if prev_active:
+                storno_objs = [
+                    InventoryLedgerEntry(
+                        batch=batch,
+                        sku=e.sku,
+                        internal_sku=e.internal_sku,
+                        mxik=e.mxik,
+                        entry_type="STORNO",
+                        source_file=e.source_file,
+                        row_number=e.row_number,
+                        doc_date=e.doc_date,
+                        tovar_nomi_kirill=e.tovar_nomi_kirill,
+                        birligi=e.birligi,
+                        qty=-e.qty,
+                        unit_price=e.unit_price,
+                        vat_amount=-e.vat_amount,
+                        total_summa=-e.total_summa,
+                        is_storno=True,
+                        storno_of=e,
+                    )
+                    for e in prev_active
+                ]
+                InventoryLedgerEntry.objects.bulk_create(storno_objs, batch_size=5000)
+
+            if ledger_rows:
+                ledger_objs = [
+                    InventoryLedgerEntry(
+                        batch=batch,
+                        sku=existing_skus.get(le["internal_sku"]),
+                        **le,
+                    )
+                    for le in ledger_rows
+                ]
+                InventoryLedgerEntry.objects.bulk_create(ledger_objs, batch_size=5000)
+
+            # 3. Agregatlangan Svod va Markirovka ko'rinishlarini saqlash
             MaterialLineItem.objects.filter(batch=batch).delete()
             MarkingAuditRecord.objects.filter(batch=batch).delete()
 
@@ -69,6 +142,7 @@ def process_report_batch(batch_id: int) -> None:
             batch.total_shortage_amount = result["total_shortage_amount"]
             batch.marking_discrepancy_count = result["marking_discrepancy_count"]
             batch.fuzzy_merged_count = result["fuzzy_merged_count"]
+            batch.reconciliation_report = reconciliation
             batch.progress_percent = 92
             batch.save(
                 update_fields=[
@@ -76,6 +150,7 @@ def process_report_batch(batch_id: int) -> None:
                     "total_shortage_amount",
                     "marking_discrepancy_count",
                     "fuzzy_merged_count",
+                    "reconciliation_report",
                     "progress_percent",
                 ]
             )

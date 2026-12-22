@@ -309,22 +309,27 @@ def batch_detail(request, pk: int):
     search_q = request.GET.get("q", "").strip()
     tab = request.GET.get("tab", "svod")
     svod_filter = request.GET.get("filter", "all")
-    if svod_filter not in ("all", "shortage", "merged"):
+    if svod_filter not in ("all", "shortage", "merged", "review"):
         svod_filter = "all"
 
     all_items_qs = batch.items.all().order_by("id")
     items_qs = all_items_qs
     if search_q:
         items_qs = items_qs.filter(
-            Q(tovar_nomi_kirill__icontains=search_q) | Q(tovar_id__icontains=search_q)
+            Q(tovar_nomi_kirill__icontains=search_q)
+            | Q(tovar_id__icontains=search_q)
+            | Q(internal_sku__icontains=search_q)
         )
     svod_all_count = items_qs.count()
     svod_shortage_count = items_qs.filter(farq_ortiqcha_soni__gt=0).count()
     svod_merged_count = items_qs.filter(is_fuzzy_merged=True).count()
+    svod_review_count = items_qs.filter(needs_review=True).count()
     if svod_filter == "shortage":
         items_qs = items_qs.filter(farq_ortiqcha_soni__gt=0)
     elif svod_filter == "merged":
         items_qs = items_qs.filter(is_fuzzy_merged=True)
+    elif svod_filter == "review":
+        items_qs = items_qs.filter(needs_review=True)
 
     # Kirimsiz sotuvlar MXIK kesimida (Excel Kirimsiz_Sotuv_Tahlili va KPI bilan 100% mos)
     shortage_list = [g for g in aggregate_by_mxik(all_items_qs) if g["farq_ortiqcha_soni"] > 0]
@@ -363,6 +368,8 @@ def batch_detail(request, pk: int):
             "svod_all_count": svod_all_count,
             "svod_shortage_count": svod_shortage_count,
             "svod_merged_count": svod_merged_count,
+            "svod_review_count": svod_review_count,
+            "reconciliation": batch.reconciliation_report or {},
             "items_page": items_page,
             "shortage_page": shortage_page,
             "marking_page": marking_page,
@@ -401,6 +408,7 @@ def export_excel(request, pk: int):
             marking_records=marking_records,
             period_label=batch.period_label,
             output_file=spooled,
+            reconciliation=batch.reconciliation_report or None,
         )
     except Exception:
         spooled.close()

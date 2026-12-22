@@ -60,6 +60,39 @@
       </div>
     </div>
 
+    <!-- Avtomatik Nazorat va Solishtirish (Reconciliation) -->
+    {% if reconciliation.totals %}
+      <section class="bg-white border {% if reconciliation.is_ok %}border-[#dce2d9]{% else %}border-[#e7c4be]{% endif %} rounded-2xl p-5" aria-labelledby="recon-heading">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <h2 id="recon-heading" class="text-sm font-bold text-[#17241d]">Avtomatik Nazorat (Reconciliation)</h2>
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold {% if reconciliation.is_ok %}bg-[#dcefd5] text-[#234c38]{% else %}bg-[#fbe8e5] text-[#9c2d25]{% endif %}">
+              {{ reconciliation.status }}
+            </span>
+          </div>
+          <span class="text-[11px] text-[#5e6a61]">Raw: {{ reconciliation.raw_rows }} qator &rarr; Import: {{ reconciliation.imported_rows }} qator</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div class="rounded-lg bg-[#f8faf7] border border-[#dce2d9] p-2.5">
+            <div class="text-[#5e6a61]">Kirim farqi (Excel vs Hisobot)</div>
+            <div class="font-mono-num font-bold mt-0.5 {% if reconciliation.totals.kirim_diff == '0.00' %}text-[#234c38]{% else %}text-[#9c2d25]{% endif %}">{{ reconciliation.totals.kirim_diff }} so'm</div>
+          </div>
+          <div class="rounded-lg bg-[#f8faf7] border border-[#dce2d9] p-2.5">
+            <div class="text-[#5e6a61]">Balans tenglamasi farqi</div>
+            <div class="font-mono-num font-bold mt-0.5 {% if reconciliation.totals.balance_diff == '0.00' %}text-[#234c38]{% else %}text-[#9c2d25]{% endif %}">{{ reconciliation.totals.balance_diff }} so'm</div>
+          </div>
+          <div class="rounded-lg bg-[#f8faf7] border border-[#dce2d9] p-2.5">
+            <div class="text-[#5e6a61]">Biriktirilmagan (Unmapped)</div>
+            <div class="font-mono-num font-bold mt-0.5 {% if reconciliation.issues.unmapped_count == 0 %}text-[#234c38]{% else %}text-[#694600]{% endif %}">{{ reconciliation.issues.unmapped_count }} ta</div>
+          </div>
+          <div class="rounded-lg bg-[#f8faf7] border border-[#dce2d9] p-2.5">
+            <div class="text-[#5e6a61]">Dublikat / Format / Sana</div>
+            <div class="font-mono-num font-bold mt-0.5 text-[#17241d]">{{ reconciliation.issues.duplicate_count }} / {{ reconciliation.issues.format_error_count }} / {{ reconciliation.issues.out_of_period_count }}</div>
+          </div>
+        </div>
+      </section>
+    {% endif %}
+
     <!-- AI Iqtisodiy Tahlil -->
     {% if batch.ai_summary_markdown %}
       <section class="bg-white border border-[#dce2d9] rounded-2xl overflow-hidden" aria-labelledby="ai-heading">
@@ -190,6 +223,13 @@
               class="px-2.5 py-1 rounded-md border font-semibold transition {% if svod_filter == 'merged' %}bg-[#694600] text-white border-[#694600]{% else %}bg-white text-[#694600] border-[#dce2d9] hover:bg-[#f8eed5]{% endif %}">
               Aqlli moslangan ({{ svod_merged_count }})
             </a>
+            {% if svod_review_count %}
+              <a href="?tab=svod&q={{ search_q|urlencode }}&filter=review"
+                {% if svod_filter == 'review' %}aria-current="page"{% endif %}
+                class="px-2.5 py-1 rounded-md border font-semibold transition {% if svod_filter == 'review' %}bg-[#9c2d25] text-white border-[#9c2d25]{% else %}bg-white text-[#9c2d25] border-[#e7c4be] hover:bg-[#fbe8e5]{% endif %}">
+                Tasdiqlash kerak ({{ svod_review_count }})
+              </a>
+            {% endif %}
           </div>
         </div>
         <table class="min-w-full text-xs text-left">
@@ -209,13 +249,24 @@
           <tbody class="divide-y divide-[#dce2d9]">
             {% for item in items_page %}
               <tr class="odd:bg-white even:bg-[#f8faf7] hover:bg-[#edf3ec]/60 {% if item.farq_ortiqcha_soni > 0 %}!bg-[#fbe8e5]/50{% endif %}">
-                <td class="px-3 py-2.5 text-[#5e6a61] font-mono-num">{{ item.tovar_id|default:"-" }}</td>
+                <td class="px-3 py-2.5 text-[#5e6a61] font-mono-num">
+                  <div>{{ item.tovar_id|default:"-" }}</div>
+                  {% if item.internal_sku %}
+                    <div class="text-[10px] text-[#647369]">{{ item.internal_sku }}</div>
+                  {% endif %}
+                </td>
                 <td class="px-3 py-2.5 font-semibold text-[#17241d]">
                   <span>{{ item.tovar_nomi_kirill }}</span>
                   {% if item.is_fuzzy_merged %}
                     <span title="POS nuqta, birlik yoki 60-belgili qisqarish Aqlli Filter orqali aniq kirim tovariga moslangan"
                       class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#f8eed5] text-[#694600] border border-[#e5d2a0] align-middle">
                       Aqlli moslangan
+                    </span>
+                  {% endif %}
+                  {% if item.needs_review %}
+                    <span title="MXIK kodi ko'rsatilmagan — xaritaga biriktirish va tasdiqlash kerak"
+                      class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#fbe8e5] text-[#9c2d25] border border-[#e7c4be] align-middle">
+                      Tasdiqlash kerak
                     </span>
                   {% endif %}
                 </td>
@@ -266,13 +317,24 @@
           <tbody class="divide-y divide-[#dce2d9]">
             {% for item in shortage_page %}
               <tr class="hover:bg-[#fbe8e5]/40">
-                <td class="px-3 py-2.5 text-[#5e6a61] font-mono-num">{{ item.tovar_id|default:"-" }}</td>
+                <td class="px-3 py-2.5 text-[#5e6a61] font-mono-num">
+                  <div>{{ item.tovar_id|default:"-" }}</div>
+                  {% if item.internal_sku %}
+                    <div class="text-[10px] text-[#647369]">{{ item.internal_sku }}</div>
+                  {% endif %}
+                </td>
                 <td class="px-3 py-2.5 font-semibold text-[#17241d]">
                   <span>{{ item.tovar_nomi_kirill }}</span>
                   {% if item.is_fuzzy_merged %}
                     <span title="POS nuqta, birlik yoki 60-belgili qisqarish Aqlli Filter orqali aniq kirim tovariga moslangan"
                       class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#f8eed5] text-[#694600] border border-[#e5d2a0] align-middle">
                       Aqlli moslangan
+                    </span>
+                  {% endif %}
+                  {% if item.needs_review %}
+                    <span title="MXIK kodi ko'rsatilmagan — xaritaga biriktirish va tasdiqlash kerak"
+                      class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#fbe8e5] text-[#9c2d25] border border-[#e7c4be] align-middle">
+                      Tasdiqlash kerak
                     </span>
                   {% endif %}
                 </td>

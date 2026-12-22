@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import UserChangeForm
 
-from .models import Company, MarkingAuditRecord, MaterialLineItem, ReportBatch
+from .models import Company, InventoryLedgerEntry, MarkingAuditRecord, MaterialLineItem, ProductSKU, ReportBatch
 
 User = get_user_model()
 
@@ -85,3 +85,17 @@ class MarkingAuditRecordAdmin(admin.ModelAdmin):
     )
     list_filter = ("has_discrepancy", "batch")
     search_fields = ("tovar_id", "tovar_nomi_kirill")
+
+
+@admin.register(ProductSKU)
+class ProductSKUAdmin(admin.ModelAdmin):
+    list_display = ("internal_sku", "company", "mxik", "display_name", "birligi", "needs_review", "created_at")
+    list_filter = ("needs_review", "company")
+    search_fields = ("internal_sku", "mxik", "display_name")
+
+
+@admin.register(InventoryLedgerEntry)
+class InventoryLedgerEntryAdmin(admin.ModelAdmin):
+    list_display = ("batch", "entry_type", "internal_sku", "mxik", "qty", "unit_price", "total_summa", "doc_date", "is_storno")
+    list_filter = ("entry_type", "is_storno", "batch")
+    search_fields = ("internal_sku", "mxik", "tovar_nomi_kirill", "source_file")

@@ -486,3 +486,56 @@ def test_online_nkm_uzbek_cyrillic_headers_and_multiline_header_normalization(tm
     assert it["ortacha_narx"] == Decimal("23000.00")
     assert len(res["marking_records"]) == 1
     assert res["marking_records"][0]["chiqim_markirovka_soni"] == 2
+
+
+def test_same_mxik_distinct_battery_skus_and_zero_reconciliation_diff(tmp_path):
+    """Bir xil MXIK ostidagi 2 xil akkumulyator alohida Ichki_SKU bo'ladi va Excel == Import == Hisobot (0.00 farq)."""
+    bosh_path = tmp_path / "bosh_bat.csv"
+    kirim_path = tmp_path / "kirim_bat.csv"
+    chiqim_path = tmp_path / "chiqim_bat.csv"
+
+    pd.DataFrame([
+        {"MXIK": "08507001009000000", "Tovar nomi": "Akkumulyator AKSAY 50L", "Birligi": "dona", "Soni": "2", "Summa": "1000000.00"},
+    ]).to_csv(bosh_path, index=False)
+    pd.DataFrame([
+        {"MXIK": "08507001009000000", "Tovar nomi": "Akkumulyator AKSAY 50L", "Birligi": "dona", "Soni": "3", "Summa": "1000000.00"},
+        {"MXIK": "08507001009000000", "Tovar nomi": "Akkumulyator AKSAY 75L", "Birligi": "dona", "Soni": "3", "Summa": "2500000.00"},
+    ]).to_csv(kirim_path, index=False)
+    pd.DataFrame([
+        {"MXIK": "08507001009000000", "Tovar nomi": "Akkumulyator AKSAY 50L", "Birligi": "шт", "Soni": "1", "Summa": "600000.00"},
+        {"MXIK": "08507001009000000", "Tovar nomi": "Akkumulyator AKSAY 75L", "Birligi": "шт", "Soni": "2", "Summa": "2000000.00"},
+    ]).to_csv(chiqim_path, index=False)
+
+    res = process_separate_files(kirim_path, chiqim_path, bosh_path=bosh_path, report_year=2026)
+    assert len(res["items"]) == 2
+    skus = {it["tovar_nomi_kirill"]: it["internal_sku"] for it in res["items"]}
+    assert len(set(skus.values())) == 2
+    assert all(s.startswith("SKU-") for s in skus.values())
+
+    rec = res["reconciliation"]
+    assert rec["status"] == "OK - Mos"
+    assert rec["is_ok"] is True
+    assert Decimal(rec["totals"]["bosh_diff"]) == Decimal("0.00")
+    assert Decimal(rec["totals"]["kirim_diff"]) == Decimal("0.00")
+    assert Decimal(rec["totals"]["balance_diff"]) == Decimal("0.00")
+    assert rec["totals"]["raw_kirim_summa"] == "3500000.00"
+    assert rec["totals"]["report_kirim_summa"] == "3500000.00"
+
+
+def test_unmapped_and_empty_name_rows_flagged_in_reconciliation(tmp_path):
+    """MXIK'siz SKU va nomi bo'sh lekin summali qator jimjit yo'qolmaydi — Reconciliation xatosi chiqaradi."""
+    csv_path = tmp_path / "anomalies.csv"
+    pd.DataFrame([
+        {"MXIK": "", "Tovar nomi": "Noma'lum akkumulyator 60Ah", "Kirim": "2", "Chiqim": "0", "Summa": "900000", "Sana": "2025-12-30"},
+        {"MXIK": "08507001009000000", "Tovar nomi": "", "Kirim": "1", "Chiqim": "0", "Summa": "500000", "Sana": "2026-02-10"},
+    ]).to_csv(csv_path, index=False)
+
+    res = process_inventory_file(csv_path, report_year=2026)
+    rec = res["reconciliation"]
+    assert rec["status"] == "XATO - Tafovut bor"
+    assert rec["is_ok"] is False
+    assert rec["skipped_empty_name_rows"] == 1
+    assert rec["issues"]["unmapped_count"] == 2
+    assert rec["issues"]["out_of_period_count"] == 1
+    assert Decimal(rec["totals"]["kirim_diff"]) == Decimal("500000.00")
+    assert res["items"][0]["needs_review"] is True

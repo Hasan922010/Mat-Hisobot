@@ -666,3 +666,59 @@ def test_optional_bosh_file_preview_compatibility_upload_and_delete(client, djan
     del_resp = client.post(reverse("reports:delete_batch", args=[batch.pk]))
     assert del_resp.status_code == 302
     assert not bosh_disk_path.exists()
+
+
+@pytest.mark.django_db
+def test_immutable_ledger_storno_on_reprocess_and_reconciliation_excel(client, django_user_model, settings, tmp_path):
+    """Qayta ishlashda eski ledger o'chirilmaydi — storno qilinadi, Excel da Nazorat_Tekshiruvi varag'i chiqadi."""
+    from io import BytesIO
+    import openpyxl
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from reports.models import Company, InventoryLedgerEntry, ProductSKU
+
+    settings.MEDIA_ROOT = tmp_path / "media_ledger"
+    user = django_user_model.objects.create_user(username="ledger_user", password="Password123!")
+    client.force_login(user)
+
+    company = Company.objects.create(name="Ledger MCHJ", stir="309112233")
+    csv_bytes = (
+        "MXIK,Tovar nomi,Kirim,Chiqim,Summa\n"
+        "08507001009000000,Akkumulyator 50L,3,1,1000000\n"
+        "08507001009000000,Akkumulyator 75L,2,0,1600000\n"
+    ).encode("utf-8")
+    batch = ReportBatch.objects.create(
+        company=company,
+        created_by=user,
+        year=2026,
+        uploaded_file=SimpleUploadedFile("ledger.csv", csv_bytes, content_type="text/csv"),
+    )
+
+    process_report_batch(batch.id)
+    batch.refresh_from_db()
+    assert batch.reconciliation_report["status"] == "OK - Mos"
+    assert ProductSKU.objects.filter(company=company).count() == 2
+    first_count = InventoryLedgerEntry.objects.filter(batch=batch, is_storno=False).count()
+    assert first_count == 3  # 2 KIRIM + 1 CHIQIM
+
+    # Qayta ishlash: eski yozuvlar o'chirilmasdan storno qilinishi kerak
+    process_report_batch(batch.id)
+    assert InventoryLedgerEntry.objects.filter(batch=batch, is_storno=True).count() == first_count
+    assert InventoryLedgerEntry.objects.filter(batch=batch, is_storno=False).count() == first_count * 2
+    # Net ledger kirim summasi == 2,600,000.00
+    net_kirim = sum(
+        e.total_summa
+        for e in InventoryLedgerEntry.objects.filter(batch=batch)
+        if e.entry_type == "KIRIM" or (e.is_storno and e.storno_of and e.storno_of.entry_type == "KIRIM")
+    )
+    assert net_kirim == Decimal("2600000.00")
+
+    # Detail UI va Excel eksportda Nazorat_Tekshiruvi mavjud bo'lishi kerak
+    detail_resp = client.get(reverse("reports:batch_detail", args=[batch.pk]))
+    assert detail_resp.status_code == 200
+    assert "OK - Mos" in detail_resp.content.decode("utf-8")
+
+    exp_resp = client.get(reverse("reports:export_excel", args=[batch.pk]))
+    assert exp_resp.status_code == 200
+    wb = openpyxl.load_workbook(BytesIO(b"".join(exp_resp.streaming_content)), data_only=False)
+    assert "Nazorat_Tekshiruvi" in wb.sheetnames
+    assert wb["Nazorat_Tekshiruvi"]["E6"].value == "0.00"
