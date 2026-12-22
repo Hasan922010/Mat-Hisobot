@@ -187,7 +187,19 @@ def test_excel_moddiy_hisobot_uses_exact_document_sums_and_balance_formula():
             "chiqim_soni": Decimal("3.000"),
             "chiqim_summa": Decimal("33000.00"),
             "ortacha_narx": Decimal("11000.00"),
-        }
+        },
+        {
+            "tovar_id": "08507001009000000",
+            "tovar_nomi_kirill": "Akkumulyator 75L",
+            "birligi": "dona",
+            "bosh_qoldiq_soni": Decimal("0.000"),
+            "bosh_qoldiq_summa": Decimal("0.00"),
+            "kirim_soni": Decimal("3.000"),
+            "kirim_summa": Decimal("100000.00"),
+            "chiqim_soni": Decimal("3.000"),
+            "chiqim_summa": Decimal("100000.00"),
+            "ortacha_narx": Decimal("33333.33"),
+        },
     ]
     stream = build_report_workbook("Test MCHJ", "123", 2026, items, [])
     wb = openpyxl.load_workbook(stream, data_only=False)
@@ -195,3 +207,5 @@ def test_excel_moddiy_hisobot_uses_exact_document_sums_and_balance_formula():
     assert ws_mh["D6"].value == 100000.0
     assert ws_mh["F6"].value == 65000.0
     assert ws_mh["K6"].value == "=D6+F6-H6"
+    # To'liq sotilib tugagan tovarda (3 == 3) tiyin qoldig'i bo'lmasligi uchun H7 == "=D7+F7"
+    assert ws_mh["H7"].value == "=D7+F7"

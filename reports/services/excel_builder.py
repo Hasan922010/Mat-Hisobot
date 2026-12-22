@@ -147,6 +147,7 @@ def build_report_workbook(
 
         bosh_sum_exact = row_dict.get("bosh_qoldiq_summa")
         kirim_sum_exact = row_dict.get("kirim_summa")
+        is_sold_out = (bosh_q + kirim_q) > 0 and chiqim_q == (bosh_q + kirim_q)
         row_vals = [
             _safe_cell_text(name),
             _safe_cell_text(birlik),
@@ -155,7 +156,7 @@ def build_report_workbook(
             kirim_q,
             float(kirim_sum_exact) if kirim_sum_exact is not None else f"=E{r_mh}*I{r_mh}",
             chiqim_q,
-            f"=G{r_mh}*I{r_mh}",
+            f"=D{r_mh}+F{r_mh}" if is_sold_out else f"=G{r_mh}*I{r_mh}",
             narx,
             f"=C{r_mh}+E{r_mh}-G{r_mh}",
             f"=D{r_mh}+F{r_mh}-H{r_mh}",
@@ -511,6 +512,7 @@ def build_report_workbook(
             ("Boshlang'ich qoldiq summasi", t.get("raw_bosh_summa", "0.00"), t.get("imported_bosh_summa", "0.00"), t.get("report_bosh_summa", "0.00"), t.get("bosh_diff", "0.00")),
             ("Kirim summasi", t.get("raw_kirim_summa", "0.00"), t.get("imported_kirim_summa", "0.00"), t.get("report_kirim_summa", "0.00"), t.get("kirim_diff", "0.00")),
             ("Chiqim miqdori", t.get("raw_chiqim_qty", "0.000"), t.get("imported_chiqim_qty", "0.000"), t.get("report_chiqim_qty", "0.000"), t.get("chiqim_qty_diff", "0.000")),
+            ("Chiqim (Sotuv tushumi vs Tannarx = Yalpi foyda)", t.get("raw_chiqim_summa", "0.00"), t.get("raw_chiqim_summa", "0.00"), t.get("report_chiqim_summa", "0.00"), t.get("gross_margin", "0.00")),
             ("Balans tenglamasi farqi", "-", "-", "-", t.get("balance_diff", "0.00")),
         ]
         for r_i, row_data in enumerate(rec_rows, start=5):
@@ -521,7 +523,7 @@ def build_report_workbook(
                 c.alignment = _ALIGN_LEFT if c_i == 1 else _ALIGN_RIGHT
 
         iss = reconciliation.get("issues", {})
-        ws_rec.cell(row=10, column=1, value="Muammolar xulosasi").font = _FONT_BOLD
+        ws_rec.cell(row=11, column=1, value="Muammolar xulosasi").font = _FONT_BOLD
         for offset, (lbl, cnt) in enumerate(
             (
                 ("Xaritaga biriktirilmagan / MXIK yo'q (Unmapped)", iss.get("unmapped_count", 0)),
@@ -530,7 +532,7 @@ def build_report_workbook(
                 ("Format / manfiy qiymat xatolari", iss.get("format_error_count", 0)),
                 ("Yaxlitlash / QQS tafovutlari", iss.get("rounding_vat_count", 0)),
             ),
-            start=11,
+            start=12,
         ):
             ws_rec.cell(row=offset, column=1, value=lbl).border = _BORDER_THIN
             ws_rec.cell(row=offset, column=2, value=int(cnt)).border = _BORDER_THIN

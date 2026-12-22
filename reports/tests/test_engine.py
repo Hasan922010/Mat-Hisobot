@@ -531,6 +531,8 @@ def test_same_mxik_distinct_battery_skus_and_zero_reconciliation_diff(tmp_path):
     assert Decimal(rec["totals"]["balance_diff"]) == Decimal("0.00")
     assert rec["totals"]["raw_kirim_summa"] == "3500000.00"
     assert rec["totals"]["report_kirim_summa"] == "3500000.00"
+    assert rec["totals"]["raw_chiqim_summa"] == "2600000.00"
+    assert Decimal(rec["totals"]["gross_margin"]) == Decimal(rec["totals"]["raw_chiqim_summa"]) - Decimal(rec["totals"]["report_chiqim_summa"])
 
 
 def test_unmapped_and_empty_name_rows_flagged_in_reconciliation(tmp_path):

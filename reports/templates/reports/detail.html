@@ -90,6 +90,13 @@
             <div class="font-mono-num font-bold mt-0.5 text-[#17241d]">{{ reconciliation.issues.duplicate_count }} / {{ reconciliation.issues.format_error_count }} / {{ reconciliation.issues.out_of_period_count }}</div>
           </div>
         </div>
+        {% if reconciliation.totals.raw_chiqim_summa %}
+          <div class="mt-2.5 pt-2.5 border-t border-[#dce2d9] flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-[#5e6a61]">
+            <span>Chiqim hujjati (Sotuv tushumi): <strong class="font-mono-num text-[#17241d]">{{ reconciliation.totals.raw_chiqim_summa }}</strong></span>
+            <span>Moddiy hisobot (Tannarx): <strong class="font-mono-num text-[#17241d]">{{ reconciliation.totals.report_chiqim_summa }}</strong></span>
+            <span>Yalpi foyda (Marja): <strong class="font-mono-num text-[#234c38]">{{ reconciliation.totals.gross_margin }}</strong></span>
+          </div>
+        {% endif %}
       </section>
     {% endif %}
 
